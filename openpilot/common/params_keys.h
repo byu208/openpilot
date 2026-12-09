@@ -347,6 +347,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"disable_BP_long_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_downhill_comp_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"disable_ford_radar_UI", {PERSISTENT | BACKUP, BOOL, "0"}},
+    // Maverick tune (byu208): stop-and-go comfort and curve speed
+    {"MavLaunchGovernor", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"MavLaunchAccelMax", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
+    {"MavRpmLimit", {PERSISTENT | BACKUP, FLOAT, "3000.0"}},
+    {"MavAutoResume", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"MavCurveLatAccel", {PERSISTENT | BACKUP, FLOAT, "1.6"}},
     {"vbatt_pause_charging", {PERSISTENT | BACKUP, FLOAT, "11.8"}},
     {"show_lead_speed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},

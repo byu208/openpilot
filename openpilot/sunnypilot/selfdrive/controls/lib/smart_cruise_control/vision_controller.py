@@ -61,6 +61,7 @@ class SmartCruiseControlVision:
     self.is_active = False
     self.enabled = self.params.get_bool("SmartCruiseControlVision")
     self.v_cruise_setpoint = 0.
+    self.a_lat_reg_max = _A_LAT_REG_MAX  # Maverick tune (byu208): MavCurveLatAccel on BluePilot
 
     self.state = VisionState.disabled
     self.current_lat_acc = 0.
@@ -78,6 +79,14 @@ class SmartCruiseControlVision:
   def _update_params(self) -> None:
     if self.frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
       self.enabled = self.params.get_bool("SmartCruiseControlVision")
+      # Maverick tune (byu208): a Ford Q3 EPS tops out near 2.0 m/s^2, so slow for curves with margin
+      from openpilot.common.bluepilot import is_bluepilot
+      if is_bluepilot():
+        try:
+          self.a_lat_reg_max = float(np.clip(float(self.params.get("MavCurveLatAccel", return_default=True)), 1.0, _A_LAT_REG_MAX))
+        except (TypeError, ValueError):
+          self.a_lat_reg_max = _A_LAT_REG_MAX
+      # End Maverick tune
 
   def _update_calculations(self, sm: messaging.SubMaster) -> None:
     if not self.long_enabled:
@@ -97,7 +106,7 @@ class SmartCruiseControlVision:
       max_curve = self.max_pred_lat_acc / (v_ego**2)
 
       # Get the target velocity for the maximum curve
-      self.v_target = (_A_LAT_REG_MAX / max_curve) ** 0.5
+      self.v_target = (self.a_lat_reg_max / max_curve) ** 0.5  # Maverick tune: was _A_LAT_REG_MAX
 
   def _update_state_machine(self) -> tuple[bool, bool]:
     # ENABLED, ENTERING, TURNING, LEAVING, OVERRIDING

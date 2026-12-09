@@ -73,3 +73,4 @@ tools/test_runner.py                                                            
 .github/workflows/tests.yaml                                                           # process replay results per version branch (#525): on bp-dev through the sync, carried here by hand
 openpilot/selfdrive/test/process_replay/bp_refs.py                                     # process replay results per version branch (#525): on bp-dev through the sync, carried here by hand
 openpilot/selfdrive/test/process_replay/test_bp_refs.py                                # process replay results per version branch (#525): on bp-dev through the sync, carried here by hand
+openpilot/sunnypilot/selfdrive/controls/lib/smart_cruise_control/vision_controller.py # Maverick tune: curve speed lat accel from MavCurveLatAccel
