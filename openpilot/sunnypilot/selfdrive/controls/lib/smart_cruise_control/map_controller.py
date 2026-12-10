@@ -2,6 +2,8 @@ import json
 import math
 import platform
 
+import numpy as np
+
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.gps import get_gps_location_service
@@ -28,6 +30,31 @@ TARGET_OFFSET = 1.0  # seconds - This controls how soon before the curve you rea
                      # done to keep the distance calculations consistent but results in the offset actually being less
                      # time than specified depending on how much of a speed differential there is between v_ego and the
                      # target velocity.
+
+
+# Maverick tune (byu208): mapd v1.12.0 computes each curve speed as sqrt(TARGET_LAT_ACCEL / curvature) with
+# TARGET_LAT_ACCEL 2.0 m/s^2 (nothing here sets MapTargetLatA), which is the Ford Q3 EPS limit itself.
+MAPD_TARGET_LAT_ACCEL = 2.0
+
+
+def _maverick_map_settings() -> tuple[bool, float, float, float]:
+  """(switch on, sideways limit m/s^2, lead time s, planned slowdown m/s^2, negative) from the Maverick settings."""
+  from openpilot.common import maverick_settings as mav
+  try:
+    lat = float(np.clip(mav.get("MavCurveLatAccel"), 1.0, MAPD_TARGET_LAT_ACCEL))
+    lead = float(mav.get("MavCurveLeadTime"))
+    brake = -abs(float(mav.get("MavCurveBrake")))
+  except Exception:
+    lat, lead, brake = (mav.SETTINGS["MavCurveLatAccel"][0], mav.SETTINGS["MavCurveLeadTime"][0],
+                        -mav.SETTINGS["MavCurveBrake"][0])
+  return mav.on("MavMapCurve"), lat, lead, brake
+
+
+def scale_velocities(velocities: list, lat_accel: float) -> list:
+  """Curve speeds for lat_accel instead of mapd's: v scales with the square root of the sideways limit."""
+  k = (lat_accel / MAPD_TARGET_LAT_ACCEL) ** 0.5
+  return [{**v, "velocity": v["velocity"] * k} for v in velocities if isinstance(v, dict) and "velocity" in v]
+# End Maverick tune
 
 
 def velocities_from_param(param: str, params: Params):
@@ -90,6 +117,20 @@ class SmartCruiseControlMap:
     self.last_position = Coordinate(0.0, 0.0)
     self.target_velocities = velocities_from_param("MapTargetVelocities", self.mem_params) or []
 
+    # Maverick tune (byu208): on BluePilot the Maverick settings switch it on and shape the slowdown
+    from openpilot.common.bluepilot import is_bluepilot
+    self.maverick = is_bluepilot()
+    self.mav_on = False
+    self.lat_accel = MAPD_TARGET_LAT_ACCEL
+    self.target_offset = TARGET_OFFSET
+    self.target_accel = TARGET_ACCEL
+    self._read_maverick()
+    # End Maverick tune
+
+  def _read_maverick(self) -> None:
+    if self.maverick:
+      self.mav_on, self.lat_accel, self.target_offset, self.target_accel = _maverick_map_settings()
+
   def get_v_target_from_control(self) -> float:
     if self.is_active:
       return max(self.v_target, MIN_V)
@@ -102,6 +143,8 @@ class SmartCruiseControlMap:
   def update_params(self):
     if self.frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
       self.enabled = self.params.get_bool("SmartCruiseControlMap")
+      self._read_maverick()  # Maverick tune
+    self.enabled = self.enabled or self.mav_on  # Maverick tune: either switch turns it on
 
   def update_calculations(self, sm: messaging.SubMaster) -> None:
     gps = sm[self.gps_location_service]
@@ -110,6 +153,8 @@ class SmartCruiseControlMap:
     lon = self.last_position.longitude
 
     self.target_velocities = velocities_from_param("MapTargetVelocities", self.mem_params) or []
+    if self.maverick:  # Maverick tune: curve speeds for the Maverick sideways limit
+      self.target_velocities = scale_velocities(self.target_velocities, self.lat_accel)
 
     if self.last_position is None or self.target_velocities is None:
       return
@@ -145,7 +190,7 @@ class SmartCruiseControlMap:
 
       d = forward_distances[i]
 
-      a_diff = (self.a_ego - TARGET_ACCEL)
+      a_diff = (self.a_ego - self.target_accel)
       accel_t = abs(a_diff / TARGET_JERK)
       min_accel_v = calculate_velocity(accel_t, TARGET_JERK, self.a_ego, self.v_ego)
 
@@ -170,10 +215,10 @@ class SmartCruiseControlMap:
         max_d = calculate_distance(t, TARGET_JERK, self.a_ego, self.v_ego)
 
         # calculate additional time needed based on target accel
-        t = abs((min_accel_v - tv) / TARGET_ACCEL)
-        max_d += calculate_distance(t, 0, TARGET_ACCEL, min_accel_v)
+        t = abs((min_accel_v - tv) / self.target_accel)
+        max_d += calculate_distance(t, 0, self.target_accel, min_accel_v)
 
-      if d < max_d + tv * TARGET_OFFSET:
+      if d < max_d + tv * self.target_offset:
         valid_velocities.append((float(tv), tlat, tlon))
 
     # Find the smallest velocity we need to adjust for

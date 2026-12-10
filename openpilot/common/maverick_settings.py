@@ -27,8 +27,22 @@ SETTINGS: dict[str, tuple] = {
   "MavResumeLeadSpeed": (0.3, 0.1, 1.5),  # m/s: how fast the lead must be pulling away
   "MavResumeLeadGap": (3.0, 1.5, 8.0),  # m: how far ahead the lead must be
   # curves
-  "MavCurveLatAccel": (1.6, 1.2, 2.0),  # m/s^2: lower slows more for curves
+  "MavCurveLatAccel": (1.6, 1.2, 2.0),  # m/s^2: lower slows more for curves (vision and map)
+  "MavVisionCurve": (True, None, None),  # slow for curves the camera sees (sunnypilot SCC-V), whatever its own toggle
+  "MavMapCurve": (True, None, None),  # slow for curves on the offline map (sunnypilot SCC-M), whatever its own toggle
+  "MavCurveLeadTime": (2.5, 1.0, 5.0),  # s: be down to the map curve speed this long before the curve
+  "MavCurveBrake": (0.8, 0.5, 1.2),  # m/s^2: planned slowdown for a map curve; gentler starts it earlier
+  # turns
+  "MavTurnAssist": (True, None, None),  # blinker held below LaneTurnValue asks the model to turn (sunnypilot lane turn)
 }
+
+
+def on(key: str) -> bool:
+  """A Maverick feature switch, never raising: its default if the file cannot be read."""
+  try:
+    return bool(get(key))
+  except Exception:
+    return bool(SETTINGS[key][0])
 
 _cache: dict = {}
 _cache_mtime: float | None = None

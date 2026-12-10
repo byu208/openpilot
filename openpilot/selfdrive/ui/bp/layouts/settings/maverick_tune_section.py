@@ -1,7 +1,7 @@
 """
 Maverick tune (byu208): the "Maverick Tune" section of the BluePilot settings page (TICI UI).
 
-Gentle launch, standstill auto-resume and curve speed, each adjustable. Values live in the Maverick
+Gentle launch, standstill auto-resume, curve speed (camera and map) and blinker turn assist, each adjustable. Values live in the Maverick
 settings file (openpilot.common.maverick_settings), not Params: the prebuilt params library cannot
 register new keys. Changes reach the car code within about a second, also while driving.
 """
@@ -93,9 +93,39 @@ class MaverickTuneSection:
 
     self.curve_accel = _stepper(
       lambda: tr("Curve Speed"),
-      lambda: tr("Sideways acceleration allowed in curves. Lower slows down more for curves; 2.0 is stock. "
-                 "Needs the vision curve speed control (Smart Cruise Control - Vision) on. Default 1.6."),
+      lambda: tr("Sideways acceleration allowed in curves, for both the camera and the map. Lower slows down more "
+                 "for curves; 2.0 is stock. Default 1.6."),
       "MavCurveLatAccel", 0.1)
+    self.vision_curve_toggle = toggle_item(
+      lambda: tr("Slow For Curves Seen Ahead"),
+      lambda: tr("Slow down for curves the camera sees. On here turns it on even if Smart Cruise Control - Vision is off."),
+      initial_state=bool(mav.get("MavVisionCurve")),
+      callback=lambda state: _put_bool("MavVisionCurve", state),
+    )
+    map_on = lambda: bool(mav.get("MavMapCurve"))
+    self.map_curve_toggle = toggle_item(
+      lambda: tr("Slow For Curves On The Map"),
+      lambda: tr("Slow down early for curves on the offline map, before the camera can see them. Needs the map "
+                 "downloaded (OSM settings). On here turns it on even if Smart Cruise Control - Map is off."),
+      initial_state=map_on(),
+      callback=lambda state: _put_bool("MavMapCurve", state),
+    )
+    self.curve_lead = _stepper(
+      lambda: tr("Map Curve: Slow Down Early"),
+      lambda: tr("Be down to the curve speed this many seconds before a map curve. Higher slows down sooner. Default 2.5."),
+      "MavCurveLeadTime", 0.5, suffix=" s", enabled=map_on)
+    self.curve_brake = _stepper(
+      lambda: tr("Map Curve: Slowdown Strength"),
+      lambda: tr("Planned slowdown for a map curve (m/s per second). Lower is gentler and starts sooner. Default 0.8."),
+      "MavCurveBrake", 0.1, enabled=map_on)
+    self.turn_assist_toggle = toggle_item(
+      lambda: tr("Blinker Turn Assist"),
+      lambda: tr("Below the Lane Turn speed (19 mph by default), holding the blinker asks openpilot to steer into the "
+                 "turn. The Maverick can only steer gently (about a 50 m circle), so take tight turns yourself. "
+                 "On here turns it on even if sunnypilot's lane turn setting is off."),
+      initial_state=bool(mav.get("MavTurnAssist")),
+      callback=lambda state: _put_bool("MavTurnAssist", state),
+    )
 
     self.reset_btn = button_item(
       lambda: tr("Reset Maverick Tune"),
@@ -107,11 +137,15 @@ class MaverickTuneSection:
   def items(self) -> list:
     return [self.launch_toggle, self.launch_strength, self.launch_ramp, self.rpm_limit,
             self.resume_toggle, self.resume_speed, self.resume_gap,
-            self.curve_accel, self.reset_btn]
+            self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.curve_lead, self.curve_brake,
+            self.turn_assist_toggle, self.reset_btn]
 
   def refresh(self) -> None:
     self.launch_toggle.action_item.set_state(bool(mav.get("MavLaunchGovernor")))
     self.resume_toggle.action_item.set_state(bool(mav.get("MavAutoResume")))
+    self.vision_curve_toggle.action_item.set_state(bool(mav.get("MavVisionCurve")))
+    self.map_curve_toggle.action_item.set_state(bool(mav.get("MavMapCurve")))
+    self.turn_assist_toggle.action_item.set_state(bool(mav.get("MavTurnAssist")))
 
   def _reset(self) -> None:
     try:

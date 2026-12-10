@@ -90,6 +90,8 @@ class SmartCruiseControlVision:
           self.a_lat_reg_max = float(np.clip(mav_get("MavCurveLatAccel"), 1.0, _A_LAT_REG_MAX))
         except Exception:
           self.a_lat_reg_max = MAV_CURVE_LAT_ACCEL_DEFAULT
+        from openpilot.common.maverick_settings import on as mav_on
+        self.enabled = self.enabled or mav_on("MavVisionCurve")  # either switch turns it on
       # End Maverick tune
 
   def _update_calculations(self, sm: messaging.SubMaster) -> None:

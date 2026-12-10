@@ -22,9 +22,16 @@ class LaneTurnController:
     self.lane_turn_value = float(self.params.get("LaneTurnValue", return_default=True)) * CV.MPH_TO_MS
     self.param_read_counter = 0
     self.enabled = self.params.get_bool("LaneTurnDesire")
+    self.read_params()  # Maverick tune: includes the Maverick switch
 
   def read_params(self):
     self.enabled = self.params.get_bool("LaneTurnDesire")
+    # Maverick tune (byu208): on BluePilot the Maverick Turn Assist switch also turns it on
+    from openpilot.common.bluepilot import is_bluepilot
+    if is_bluepilot():
+      from openpilot.common.maverick_settings import on as mav_on
+      self.enabled = self.enabled or mav_on("MavTurnAssist")
+    # End Maverick tune
     value = float(self.params.get("LaneTurnValue", return_default=True)) * CV.MPH_TO_MS
     self.lane_turn_value = min(float(LANE_CHANGE_SPEED_MIN), value)
 
