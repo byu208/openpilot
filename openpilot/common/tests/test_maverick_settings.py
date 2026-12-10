@@ -36,8 +36,8 @@ class TestMaverickSettings(unittest.TestCase):
     mav.PATH.write_text(json.dumps({"MavRpmLimit": 99999, "MavLaunchAccelMax": "junk", "MavLaunchJerk": float("nan")}))
     mav._cache_mtime = None
     self.assertEqual(mav.get("MavRpmLimit"), 4500.0)
-    self.assertEqual(mav.get("MavLaunchAccelMax"), 1.0)
-    self.assertEqual(mav.get("MavLaunchJerk"), 0.8)
+    self.assertEqual(mav.get("MavLaunchAccelMax"), 1.6)
+    self.assertEqual(mav.get("MavLaunchJerk"), 1.8)
 
   def test_corrupt_file_means_defaults(self):
     mav.PATH.write_text("{not json")

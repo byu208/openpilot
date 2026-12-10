@@ -35,9 +35,13 @@ class TestLaunchGovernor(unittest.TestCase):
 
   def test_launch_ramps_and_caps(self):
     _, gas = self.run_long(2.0)
-    self.assertAlmostEqual(gas, 0.8 * 0.02)  # one step of jerk from a standstill
+    self.assertAlmostEqual(gas, 1.8 * 0.02)  # one step of jerk from a standstill
     _, gas = self.run_long(2.0, frames=200)
-    self.assertAlmostEqual(gas, 1.0)  # launch max at 0 mph
+    self.assertAlmostEqual(gas, 1.6)  # launch max at 0 mph
+
+  def test_launch_reaches_its_cap_within_a_second(self):
+    _, gas = self.run_long(2.0, frames=45)  # 0.9 s at 50 Hz
+    self.assertAlmostEqual(gas, 1.6)
 
   def test_cap_rises_with_speed(self):
     _, gas = self.run_long(2.0, frames=300, mph=45)
@@ -58,7 +62,7 @@ class TestLaunchGovernor(unittest.TestCase):
     _, gas = self.run_long(1.0, frames=1, rpm=2700)
     self.assertEqual(gas, 0.0)  # hysteresis: still held 300 rpm under the limit
     _, gas = self.run_long(1.0, frames=1, rpm=2500)
-    self.assertAlmostEqual(gas, 0.8 * 0.02)  # released, ramps back in
+    self.assertAlmostEqual(gas, 1.8 * 0.02)  # released, ramps back in
 
   def test_rpm_limit_zero_disables(self):
     self.run_long(1.0, frames=200)

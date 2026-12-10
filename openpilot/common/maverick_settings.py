@@ -17,10 +17,10 @@ PATH = Path(os.environ.get("MAV_SETTINGS_PATH", "/data/maverick_tune.json"))
 
 # key: (default, min, max); bools have min/max None
 SETTINGS: dict[str, tuple] = {
-  # gentle launch and rpm governor
+  # traffic launch and rpm governor
   "MavLaunchGovernor": (True, None, None),
-  "MavLaunchAccelMax": (1.0, 0.6, 1.5),  # m/s^2: strongest launch at 0-10 mph
-  "MavLaunchJerk": (0.8, 0.4, 1.6),  # m/s^3: how fast the gas may build
+  "MavLaunchAccelMax": (1.6, 0.6, 2.0),  # m/s^2: strongest launch at 0-10 mph (stock 2.0)
+  "MavLaunchJerk": (1.8, 0.4, 2.0),  # m/s^3: how fast the gas may build
   "MavRpmLimit": (3000.0, 2500.0, 4500.0),  # rpm: ease off the gas above this so it upshifts
   # standstill auto-resume
   "MavAutoResume": (True, None, None),

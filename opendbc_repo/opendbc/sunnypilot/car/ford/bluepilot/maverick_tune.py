@@ -4,9 +4,10 @@ Maverick tune (byu208 fork, not upstream BluePilot): stop-and-go comfort for a F
 Three behaviors, each behind its own setting (published by the host in CarControlSP.params, like
 BPX_LONG_PARAMS):
 
-1. Gentle launch (MavLaunchGovernor): below ~40 mph the gas request is capped by speed
+1. Traffic launch (MavLaunchGovernor): below ~40 mph the gas request is capped by speed
    (MavLaunchAccelMax at a standstill, rising to the stock 2.0 m/s^2 at 40 mph) and may rise no
-   faster than LAUNCH_JERK. A lead that pulls away fast no longer turns into a full-throttle launch.
+   faster than MavLaunchJerk. Since 2026-12-10 the defaults (1.6 m/s^2, 1.8 m/s^3) pull away briskly
+   when the lead moves; the RPM governor, not the launch cap, keeps the shifts sensible.
 2. RPM governor (same setting, limit MavRpmLimit): while the engine is above the limit the gas
    request is walked down toward zero (coast, never brake) so the PCM sees a lighter pedal and
    upshifts. It lets go 400 rpm below the limit; the launch jerk limit then brings the request
@@ -26,10 +27,10 @@ from opendbc.car.ford.values import CarControllerParams
 
 MAV_PARAMS = {
   "MavLaunchGovernor": True,
-  "MavLaunchAccelMax": 1.0,  # m/s^2 at 0-10 mph
+  "MavLaunchAccelMax": 1.6,  # m/s^2 at 0-10 mph (stock 2.0)
   "MavRpmLimit": 3000.0,     # rpm; 0 turns the RPM governor off
   "MavAutoResume": True,
-  "MavLaunchJerk": 0.8,       # m/s^3: how fast the gas request may rise
+  "MavLaunchJerk": 1.8,       # m/s^3: how fast the gas request may rise
   "MavResumeLeadSpeed": 0.3,  # m/s: the lead is pulling away at least this fast
   "MavResumeLeadGap": 3.0,    # m: and is at least this far ahead
 }
@@ -44,7 +45,7 @@ ACC_DT = DT_CTRL * CarControllerParams.ACC_CONTROL_STEP  # ACCDATA period, 0.02 
 # gas cap by speed: launch max to 10 mph, then back to the stock 2.0 m/s^2 by 40 mph
 LAUNCH_CAP_BP = [0.0, 4.5, 9.0, 18.0]  # m/s (0, 10, 20, 40 mph)
 LAUNCH_CAP_EXTRA = [0.0, 0.0, 0.4, None]  # added to the launch max; None means ACCEL_MAX
-LAUNCH_JERK = 0.8  # m/s^3: max rise of the gas request
+LAUNCH_JERK = 1.8  # m/s^3: default max rise of the gas request (MavLaunchJerk)
 RPM_DECAY = 1.0  # m/s^3: how fast the request falls while over the rpm limit
 RPM_HYST = 400.0  # rpm below the limit before the governor lets go
 

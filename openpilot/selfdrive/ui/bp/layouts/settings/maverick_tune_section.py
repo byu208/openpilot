@@ -1,7 +1,7 @@
 """
 Maverick tune (byu208): the "Maverick Tune" section of the BluePilot settings page (TICI UI).
 
-Gentle launch, standstill auto-resume, curve speed (camera and map) and blinker turn assist, each adjustable. Values live in the Maverick
+Traffic launch, standstill auto-resume, curve speed (camera and map) and blinker turn assist, each adjustable. Values live in the Maverick
 settings file (openpilot.common.maverick_settings), not Params: the prebuilt params library cannot
 register new keys. Changes reach the car code within about a second, also while driving.
 """
@@ -53,20 +53,20 @@ class MaverickTuneSection:
     resume_on = lambda: bool(mav.get("MavAutoResume"))
 
     self.launch_toggle = toggle_item(
-      lambda: tr("Gentle Launch"),
-      lambda: tr("In stop-and-go, limit and smooth the gas when pulling away, and ease off above the rpm limit so "
-                 "the transmission upshifts. Off: stock BluePilot launches."),
+      lambda: tr("Traffic Launch"),
+      lambda: tr("In stop-and-go, pull away briskly when the car ahead moves, with a smooth build-up of gas, and ease "
+                 "off above the rpm limit so the transmission upshifts. Off: stock BluePilot launches."),
       initial_state=launch_on(),
       callback=lambda state: _put_bool("MavLaunchGovernor", state),
     )
     self.launch_strength = _stepper(
       lambda: tr("Launch Strength"),
       lambda: tr("Strongest acceleration allowed when pulling away (0-10 mph, in m/s per second). Higher is more aggressive. "
-                 "Default 1.0."),
+                 "Default 1.6 (stock 2.0)."),
       "MavLaunchAccelMax", 0.1, enabled=launch_on)
     self.launch_ramp = _stepper(
       lambda: tr("Launch Ramp"),
-      lambda: tr("How fast the gas may build up. Higher reaches full launch strength sooner. Default 0.8."),
+      lambda: tr("How fast the gas may build up. Higher reaches full launch strength sooner. Default 1.8."),
       "MavLaunchJerk", 0.1, enabled=launch_on)
     self.rpm_limit = _stepper(
       lambda: tr("Upshift RPM"),
