@@ -27,6 +27,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       self.shifter_values = can_define.dv["PowertrainData_10"]["TrnRng_D_Rq"]
 
     self.distance_button = 0
+    self.engine_rpm = 0.0  # Maverick tune (byu208)
     self.lc_button = 0
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
@@ -49,6 +50,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
 
     # gas pedal
     ret.gasPressed = cp.vl["EngVehicleSpThrottle"]["ApedPos_Pc_ActlArb"] / 100. > 1e-6
+    self.engine_rpm = float(cp.vl["EngVehicleSpThrottle"]["EngAout_N_Actl"])  # Maverick tune (byu208): rpm governor
 
     # brake pedal
     ret.brakePressed = cp.vl["EngBrakeData"]["BpedDrvAppl_D_Actl"] == 2

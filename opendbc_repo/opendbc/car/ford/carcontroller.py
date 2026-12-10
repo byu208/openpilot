@@ -10,6 +10,7 @@ from opendbc.sunnypilot.car.ford.bluepilot import fordcan_ext  # BluePilot (bp-f
 from opendbc.sunnypilot.car.ford.bluepilot.longitudinal_ext import LongitudinalExt  # BluePilot (bp-full)
 from opendbc.sunnypilot.car.ford.bluepilot.icbm import IcbmExt  # BluePilot (bp-full)
 from opendbc.sunnypilot.car.ford.bluepilot.hud_ext import HudExt  # BluePilot (bp-full)
+from opendbc.sunnypilot.car.ford.bluepilot.maverick_tune import MaverickTune  # Maverick tune (byu208)
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
@@ -46,6 +47,7 @@ class CarController(CarControllerBase):
     self.bp_long = LongitudinalExt()  # BluePilot (bp-full)
     self.bp_icbm = IcbmExt()  # BluePilot (bp-full)
     self.bp_hud = HudExt(CP)  # BluePilot (bp-full)
+    self.mav = MaverickTune()  # Maverick tune (byu208)
 
     self.apply_curvature_last = 0
     self.anti_overshoot_curvature_last = 0
@@ -70,10 +72,11 @@ class CarController(CarControllerBase):
     fcw_alert = hud_control.visualAlert == VisualAlert.fcw
 
     ### acc buttons ###
+    mav_resume = self.mav.want_resume(CC, CC_SP, CS)  # Maverick tune (byu208): standstill auto-resume
     if CC.cruiseControl.cancel:
       can_sends.append(fordcan.create_button_msg(self.packer, self.CAN.camera, CS.buttons_stock_values, cancel=True))
       can_sends.append(fordcan.create_button_msg(self.packer, self.CAN.main, CS.buttons_stock_values, cancel=True))
-    elif CC.cruiseControl.resume and (self.frame % CarControllerParams.BUTTONS_STEP) == 0:
+    elif (CC.cruiseControl.resume or mav_resume) and (self.frame % CarControllerParams.BUTTONS_STEP) == 0:  # Maverick tune: or auto-resume
       can_sends.append(fordcan.create_button_msg(self.packer, self.CAN.camera, CS.buttons_stock_values, resume=True))
       can_sends.append(fordcan.create_button_msg(self.packer, self.CAN.main, CS.buttons_stock_values, resume=True))
     # if stock lane centering isn't off, send a button press to toggle it off
@@ -163,6 +166,7 @@ class CarController(CarControllerBase):
       # TODO: look into using the actuators packet to send the desired speed
       # BluePilot (bp-full): BP longitudinal and its own brake/pre-charge requests replace brake_request above
       accel, gas, brake_actuate, precharge_actuate = self.bp_long.update(CC, CC_SP, CS, accel, gas, accel_due_to_pitch)
+      accel, gas = self.mav.update_long(CC, CC_SP, CS, accel, gas, brake_actuate)  # Maverick tune (byu208): gentle launch, rpm governor
       can_sends.append(fordcan_ext.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping,
                                                   brake_actuate, precharge_actuate, v_ego_kph=V_CRUISE_MAX))
 
