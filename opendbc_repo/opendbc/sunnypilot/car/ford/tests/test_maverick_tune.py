@@ -65,6 +65,14 @@ class TestLaunchGovernor(unittest.TestCase):
     _, gas = self.run_long(1.0, frames=50, rpm=6000, MavRpmLimit=b"0")
     self.assertAlmostEqual(gas, 1.0)
 
+  def test_launch_ramp_setting(self):
+    _, gas = self.run_long(2.0, MavLaunchJerk=b"1.6")
+    self.assertAlmostEqual(gas, 1.6 * 0.02)
+
+  def test_launch_ramp_setting_is_bounded(self):
+    _, gas = self.run_long(2.0, MavLaunchJerk=b"50")
+    self.assertAlmostEqual(gas, 2.0 * 0.02)  # LAUNCH_JERK_RANGE top
+
   def test_never_raises_request(self):
     for g in (-0.4, 0.0, 0.3, 1.5):
       with self.subTest(g=g):
@@ -78,8 +86,8 @@ class TestAutoResume(unittest.TestCase):
   def setUp(self):
     self.mav = MaverickTune()
 
-  def presses(self, frames, lead=None, accel=0.0, **kw):
-    sp = cc_sp(lead)
+  def presses(self, frames, lead=None, accel=0.0, params=None, **kw):
+    sp = cc_sp(lead, **(params or {}))
     return [self.mav.want_resume(cc(accel=accel), sp, cs(standstill=True, **kw)) for _ in range(frames)]
 
   def test_lead_pulling_away_pulses(self):
@@ -100,6 +108,18 @@ class TestAutoResume(unittest.TestCase):
   def test_gives_up(self):
     p = self.presses(RESUME_CYCLE_FRAMES * (RESUME_MAX_CYCLES + 2), {"dRel": 6.0, "vRel": 1.5, "vLead": 1.5})
     self.assertEqual(sum(p), RESUME_PRESS_FRAMES * RESUME_MAX_CYCLES)
+
+  def test_resume_speed_setting(self):
+    lead = {"dRel": 6.0, "vRel": 0.5, "vLead": 0.6}
+    self.assertTrue(any(self.presses(20, lead)))  # default 0.3 m/s
+    self.mav = MaverickTune()
+    self.assertFalse(any(self.presses(200, lead, params={"MavResumeLeadSpeed": b"1.0"})))
+
+  def test_resume_gap_setting(self):
+    lead = {"dRel": 2.0, "vRel": 1.5, "vLead": 1.5}
+    self.assertFalse(any(self.presses(200, lead)))  # default 3.0 m
+    self.mav = MaverickTune()
+    self.assertTrue(any(self.presses(20, lead, params={"MavResumeLeadGap": b"1.5"})))
 
   def test_not_at_standstill(self):
     self.assertFalse(self.mav.want_resume(cc(), cc_sp({"dRel": 6.0, "vRel": 1.5, "vLead": 1.5}), cs(standstill=False)))

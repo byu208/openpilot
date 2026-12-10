@@ -1,0 +1,72 @@
+"""Maverick tune (byu208): the Maverick settings file (openpilot/common/maverick_settings.py)."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from openpilot.common import maverick_settings as mav
+
+
+class TestMaverickSettings(unittest.TestCase):
+  def setUp(self):
+    self._dir = tempfile.TemporaryDirectory()
+    self._old_path = mav.PATH
+    mav.PATH = Path(self._dir.name) / "maverick_tune.json"
+    mav._cache_mtime = None
+
+  def tearDown(self):
+    mav.PATH = self._old_path
+    mav._cache_mtime = None
+    self._dir.cleanup()
+
+  def test_defaults_without_file(self):
+    for key, (default, _, _) in mav.SETTINGS.items():
+      self.assertEqual(mav.get(key), default)
+
+  def test_put_get_round_trip(self):
+    mav.put("MavLaunchAccelMax", 1.3)
+    mav.put("MavAutoResume", False)
+    self.assertAlmostEqual(mav.get("MavLaunchAccelMax"), 1.3)
+    self.assertIs(mav.get("MavAutoResume"), False)
+    self.assertEqual(json.loads(mav.PATH.read_text())["MavLaunchAccelMax"], 1.3)
+
+  def test_values_clamped_on_put_and_read(self):
+    mav.put("MavCurveLatAccel", 9.0)
+    self.assertEqual(mav.get("MavCurveLatAccel"), 2.0)
+    mav.PATH.write_text(json.dumps({"MavRpmLimit": 99999, "MavLaunchAccelMax": "junk", "MavLaunchJerk": float("nan")}))
+    mav._cache_mtime = None
+    self.assertEqual(mav.get("MavRpmLimit"), 4500.0)
+    self.assertEqual(mav.get("MavLaunchAccelMax"), 1.0)
+    self.assertEqual(mav.get("MavLaunchJerk"), 0.8)
+
+  def test_corrupt_file_means_defaults(self):
+    mav.PATH.write_text("{not json")
+    mav._cache_mtime = None
+    self.assertEqual(mav.get("MavRpmLimit"), 3000.0)
+
+  def test_unknown_key_refused(self):
+    with self.assertRaises(KeyError):
+      mav.put("MavSomethingElse", 1)
+
+  def test_reset(self):
+    mav.put("MavRpmLimit", 3500)
+    mav.reset()
+    self.assertEqual(mav.get("MavRpmLimit"), 3000.0)
+
+  def test_published_entries_wire_format(self):
+    mav.put("MavLaunchGovernor", False)
+    entries = {e["key"]: e["value"] for e in mav.published_entries()}
+    self.assertEqual(set(entries), set(mav.SETTINGS))
+    self.assertEqual(entries["MavLaunchGovernor"], b"0")
+    self.assertEqual(entries["MavAutoResume"], b"1")
+    self.assertEqual(float(entries["MavRpmLimit"]), 3000.0)
+
+  def test_car_code_reads_every_setting_it_uses(self):
+    from opendbc.sunnypilot.car.ford.bluepilot.maverick_tune import MAV_PARAMS
+    self.assertTrue(set(MAV_PARAMS) <= set(mav.SETTINGS))
+    for key, default in MAV_PARAMS.items():
+      self.assertEqual(mav.SETTINGS[key][0], default, key)
+
+
+if __name__ == "__main__":
+  unittest.main()

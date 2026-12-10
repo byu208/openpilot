@@ -37,6 +37,7 @@ from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import DRIVING_SCENE_RENDERED, DRIVING_SCENES_DRAWN, migrate_scenic_scene
 from openpilot.bluepilot.system.car_gps_bp import car_gps_supported
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
+from openpilot.selfdrive.ui.bp.layouts.settings.maverick_tune_section import MaverickTuneSection  # Maverick tune (byu208)
 
 
 class BluePilotLayout(Widget):
@@ -931,6 +932,8 @@ class BluePilotLayout(Widget):
     ])
     self._vehicle_header = vehicle_section[0]
 
+    self._maverick = MaverickTuneSection()  # Maverick tune (byu208)
+
     return (
       _section(tr("System"), tr("Wi-Fi, connect backend, model cache"), "icons/settings.png", [
         self._preferred_network_btn,
@@ -985,6 +988,9 @@ class BluePilotLayout(Widget):
         self._disable_dowhill_comp,
         self._disable_ford_radar,
       ]) +
+      # Maverick tune (byu208): gentle launch, auto-resume and curve speed, adjustable
+      _section(tr("Maverick Tune"), tr("Gentle launch, auto-resume, curve speed"), "icons/speed_limit.png",
+               self._maverick.items()) +
       lateral_section
     )
     # End BluePilot
@@ -1126,6 +1132,7 @@ class BluePilotLayout(Widget):
     for key, item in self._refresh_toggles:
       state = fresh[key] if key in fresh else self._safe_get_bool(ui_state.params, key)
       item.action_item.set_state(state)
+    self._maverick.refresh()  # Maverick tune (byu208)
     # While Blendful runs, both Lanefull toggles show off and are locked (enabled states below); nothing is written
     self._blendful_locked = blendful_running()
     if self._blendful_locked:

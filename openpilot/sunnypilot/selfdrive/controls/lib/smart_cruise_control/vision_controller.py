@@ -81,12 +81,14 @@ class SmartCruiseControlVision:
   def _update_params(self) -> None:
     if self.frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
       self.enabled = self.params.get_bool("SmartCruiseControlVision")
-      # Maverick tune (byu208): a Ford Q3 EPS tops out near 2.0 m/s^2, so slow for curves with margin
+      # Maverick tune (byu208): a Ford Q3 EPS tops out near 2.0 m/s^2, so slow for curves with margin.
+      # From the Maverick settings file (the prebuilt params library cannot register Mav* keys).
       from openpilot.common.bluepilot import is_bluepilot
       if is_bluepilot():
         try:
-          self.a_lat_reg_max = float(np.clip(float(self.params.get("MavCurveLatAccel", return_default=True)), 1.0, _A_LAT_REG_MAX))
-        except Exception:  # prebuilt params_keys.h has no MavCurveLatAccel (UnknownKeyName): use the tune's 1.6
+          from openpilot.common.maverick_settings import get as mav_get
+          self.a_lat_reg_max = float(np.clip(mav_get("MavCurveLatAccel"), 1.0, _A_LAT_REG_MAX))
+        except Exception:
           self.a_lat_reg_max = MAV_CURVE_LAT_ACCEL_DEFAULT
       # End Maverick tune
 

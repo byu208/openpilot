@@ -142,13 +142,16 @@ class ControlsExt(ModelStateBase):
       from opendbc.sunnypilot.car.ford.bluepilot.longitudinal_ext import BPX_LONG_PARAMS
     except ImportError:  # an opendbc without the BPx car code: it has no reader for these either
       return []
-    # Maverick tune (byu208): gentle launch, rpm governor and auto-resume settings
+    # Maverick tune (byu208): gentle launch, rpm governor and auto-resume settings, from the Maverick
+    # settings file (the prebuilt params library cannot register Mav* keys)
     try:
-      from opendbc.sunnypilot.car.ford.bluepilot.maverick_tune import MAV_PARAMS
-    except ImportError:
-      MAV_PARAMS = {}
+      from openpilot.common.maverick_settings import published_entries
+      mav_entries = published_entries()
+    except Exception:
+      cloudlog.exception("Maverick settings unreadable; the car code uses its defaults")
+      mav_entries = []
     # End Maverick tune
-    return self.read_lateral_params([*BPX_LONG_PARAMS, *HUD_PARAMS, *MAV_PARAMS])
+    return self.read_lateral_params([*BPX_LONG_PARAMS, *HUD_PARAMS]) + mav_entries
 
   def read_lateral_params(self, keys: list[str] | None = None) -> list[dict]:
     """BluePilot: UI-tunable lateral params for the opendbc lateral, as CarControlSP.params entries.

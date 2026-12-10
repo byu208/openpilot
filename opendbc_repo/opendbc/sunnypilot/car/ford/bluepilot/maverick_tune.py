@@ -29,7 +29,15 @@ MAV_PARAMS = {
   "MavLaunchAccelMax": 1.0,  # m/s^2 at 0-10 mph
   "MavRpmLimit": 3000.0,     # rpm; 0 turns the RPM governor off
   "MavAutoResume": True,
+  "MavLaunchJerk": 0.8,       # m/s^3: how fast the gas request may rise
+  "MavResumeLeadSpeed": 0.3,  # m/s: the lead is pulling away at least this fast
+  "MavResumeLeadGap": 3.0,    # m: and is at least this far ahead
 }
+
+# hard bounds for the settings, whatever is published (the settings menu has narrower ranges)
+LAUNCH_JERK_RANGE = (0.2, 2.0)
+RESUME_LEAD_SPEED_RANGE = (0.1, 2.0)
+RESUME_LEAD_GAP_RANGE = (1.0, 10.0)
 
 ACC_DT = DT_CTRL * CarControllerParams.ACC_CONTROL_STEP  # ACCDATA period, 0.02 s
 
@@ -95,7 +103,8 @@ class MaverickTune:
     launch_max = float(np.clip(published(CC_SP, "MavLaunchAccelMax"), 0.5, CarControllerParams.ACCEL_MAX))
     cap = launch_cap(CS.out.vEgo, launch_max)
     new_gas = min(gas, cap)
-    new_gas = min(new_gas, self.gas_last + LAUNCH_JERK * ACC_DT)
+    jerk = float(np.clip(published(CC_SP, "MavLaunchJerk"), *LAUNCH_JERK_RANGE))
+    new_gas = min(new_gas, self.gas_last + jerk * ACC_DT)
 
     rpm_limit = published(CC_SP, "MavRpmLimit")
     rpm = float(getattr(CS, "engine_rpm", 0.0))
@@ -124,7 +133,9 @@ class MaverickTune:
 
     lead = CC_SP.leadOne
     if lead.status:
-      go = lead.vLead > RESUME_LEAD_MIN_V and lead.vRel > RESUME_LEAD_MIN_VREL and lead.dRel > RESUME_LEAD_MIN_D
+      min_vrel = float(np.clip(published(CC_SP, "MavResumeLeadSpeed"), *RESUME_LEAD_SPEED_RANGE))
+      min_d = float(np.clip(published(CC_SP, "MavResumeLeadGap"), *RESUME_LEAD_GAP_RANGE))
+      go = lead.vLead > RESUME_LEAD_MIN_V and lead.vRel > min_vrel and lead.dRel > min_d
     else:
       go = CC.actuators.accel > RESUME_NO_LEAD_ACCEL
     if not go:
