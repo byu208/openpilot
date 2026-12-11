@@ -32,13 +32,13 @@ MAV_PARAMS = {
   "MavAutoResume": True,
   "MavLaunchJerk": 1.8,       # m/s^3: how fast the gas request may rise
   "MavResumeLeadSpeed": 0.3,  # m/s: the lead is pulling away at least this fast
-  "MavResumeLeadGap": 3.0,    # m: and is at least this far ahead
+  "MavResumeLeadGap": 1.5,    # m: and is at least this far ahead
 }
 
 # hard bounds for the settings, whatever is published (the settings menu has narrower ranges)
 LAUNCH_JERK_RANGE = (0.2, 2.0)
 RESUME_LEAD_SPEED_RANGE = (0.1, 2.0)
-RESUME_LEAD_GAP_RANGE = (1.0, 10.0)
+RESUME_LEAD_GAP_RANGE = (0.5, 10.0)
 
 ACC_DT = DT_CTRL * CarControllerParams.ACC_CONTROL_STEP  # ACCDATA period, 0.02 s
 
@@ -52,7 +52,7 @@ RPM_HYST = 400.0  # rpm below the limit before the governor lets go
 # auto-resume
 RESUME_LEAD_MIN_V = 0.5  # m/s: the lead is moving
 RESUME_LEAD_MIN_VREL = 0.3  # m/s: and pulling away from us
-RESUME_LEAD_MIN_D = 3.0  # m
+RESUME_LEAD_MIN_D = 1.5  # m (default of MavResumeLeadGap)
 RESUME_NO_LEAD_ACCEL = 0.3  # m/s^2: planner asks for this much with no lead
 RESUME_PRESS_FRAMES = 40  # 0.4 s pressed
 RESUME_CYCLE_FRAMES = 100  # then released for the rest of 1 s

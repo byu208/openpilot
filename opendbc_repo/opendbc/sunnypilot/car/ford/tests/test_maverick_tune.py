@@ -120,10 +120,14 @@ class TestAutoResume(unittest.TestCase):
     self.assertFalse(any(self.presses(200, lead, params={"MavResumeLeadSpeed": b"1.0"})))
 
   def test_resume_gap_setting(self):
-    lead = {"dRel": 2.0, "vRel": 1.5, "vLead": 1.5}
-    self.assertFalse(any(self.presses(200, lead)))  # default 3.0 m
+    lead = {"dRel": 1.0, "vRel": 1.5, "vLead": 1.5}
+    self.assertFalse(any(self.presses(200, lead)))  # default 1.5 m
     self.mav = MaverickTune()
-    self.assertTrue(any(self.presses(20, lead, params={"MavResumeLeadGap": b"1.5"})))
+    self.assertTrue(any(self.presses(20, lead, params={"MavResumeLeadGap": b"0.75"})))
+
+  def test_resume_gap_floor(self):
+    lead = {"dRel": 0.4, "vRel": 1.5, "vLead": 1.5}
+    self.assertFalse(any(self.presses(200, lead, params={"MavResumeLeadGap": b"0.1"})))  # clamped to 0.5 m
 
   def test_not_at_standstill(self):
     self.assertFalse(self.mav.want_resume(cc(), cc_sp({"dRel": 6.0, "vRel": 1.5, "vLead": 1.5}), cs(standstill=False)))

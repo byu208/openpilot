@@ -88,8 +88,8 @@ class MaverickTuneSection:
       "MavResumeLeadSpeed", 0.1, suffix=" m/s", enabled=resume_on)
     self.resume_gap = _stepper(
       lambda: tr("Resume: Lead Gap"),
-      lambda: tr("How far ahead the car in front must be before resuming (m). Lower resumes sooner. Default 3.0."),
-      "MavResumeLeadGap", 0.5, suffix=" m", enabled=resume_on)
+      lambda: tr("How far ahead the car in front must be before resuming (m). Lower resumes sooner. Default 1.5."),
+      "MavResumeLeadGap", 0.25, suffix=" m", enabled=resume_on)
 
     self.curve_accel = _stepper(
       lambda: tr("Curve Speed"),

@@ -25,7 +25,7 @@ SETTINGS: dict[str, tuple] = {
   # standstill auto-resume
   "MavAutoResume": (True, None, None),
   "MavResumeLeadSpeed": (0.3, 0.1, 1.5),  # m/s: how fast the lead must be pulling away
-  "MavResumeLeadGap": (3.0, 1.5, 8.0),  # m: how far ahead the lead must be
+  "MavResumeLeadGap": (1.5, 0.5, 2.0),  # m: how far ahead the lead must be (radar distance)
   # curves
   "MavCurveLatAccel": (1.6, 1.2, 2.0),  # m/s^2: lower slows more for curves (vision and map)
   "MavVisionCurve": (True, None, None),  # slow for curves the camera sees (sunnypilot SCC-V), whatever its own toggle
