@@ -217,6 +217,14 @@ if is_bluepilot():
                             map_ahead_gate.should_run),
   ]
 
+  # Maverick tune (byu208): Tailscale, so the owner's machines reach the comma on any network. Runs only once the
+  # binaries are in /data/tailscale; restarted if it dies; selfdrived ignores it
+  from openpilot.system import maverick_tailscale
+  procs += [
+    RestartingPythonProcess("mav_tailscale", "openpilot.system.maverick_tailscale", maverick_tailscale.should_run),
+  ]
+  # End Maverick tune
+
   # BluePilot: keep updated's manager entry and conditions while publishing BluePilot progress and history.
   from openpilot.bluepilot.system.updated import process as bp_updated
   procs = bp_updated.replace(procs)

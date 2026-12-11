@@ -172,6 +172,7 @@ class SelfdriveD:
     from openpilot.common.bluepilot import is_bluepilot
     if is_bluepilot():
       self.ignored_processes.add('bp_map_ahead')
+      self.ignored_processes.add('mav_tailscale')  # Maverick tune (byu208): remote access, never needed to drive
     # End BluePilot
 
     # Determine startup event
