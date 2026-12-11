@@ -27,6 +27,16 @@ def motorola(data: bytes, start: int, length: int) -> int:
   return val
 
 
+def lead_present(lead) -> bool:
+  """openpilot 0.11 renamed LeadData.status to present; read whichever this log has."""
+  for name in ("present", "status"):
+    try:
+      return bool(getattr(lead, name))
+    except AttributeError:
+      continue
+  return False
+
+
 def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("logs", nargs="+")
@@ -63,7 +73,7 @@ def main():
         last_stop_sec = sec
         stop_rows.append((t, cs.cruiseState.standstill, cc.enabled, cc.longActive, cc.cruiseControl.resume,
                           lp.shouldStop if lp is not None else None, str(cc.actuators.longControlState), cc.actuators.accel,
-                          (lead.dRel, lead.vLead) if lead is not None and lead.status else None, cs.brakePressed, cs.gasPressed))
+                          (lead.dRel, lead.vLead) if lead is not None and lead_present(lead) else None, cs.brakePressed, cs.gasPressed))
       if cc.longActive and state["rpm"] > args.rpm and sec != last_rpm_sec:
         last_rpm_sec = sec
         rpm_rows.append((t, state["rpm"], cs.vEgo * 2.23694, cs.aEgo, cc.actuators.accel))
