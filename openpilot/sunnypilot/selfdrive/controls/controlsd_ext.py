@@ -35,7 +35,7 @@ class ControlsExt(ModelStateBase):
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
     cloudlog.info("controlsd_ext got CarParamsSP")
 
-    self.sm_services_ext = ['radarState', 'selfdriveStateSP']
+    self.sm_services_ext = ['radarState', 'selfdriveStateSP', 'longitudinalPlanSP']  # Maverick tune: + longitudinalPlanSP
     self.pm_services_ext = ['carControlSP']
 
   def initialize_lateral_control(self, lac, CI, dt):
@@ -112,9 +112,29 @@ class ControlsExt(ModelStateBase):
     # lateralInputsRequired for every Ford); other cars leave them empty
     if self.CP_SP.lateralInputsRequired:
       self.fill_lateral_inputs(CC_SP.lateralInputs, sm)
-      CC_SP.params = self.published_params()
+      # Maverick tune (byu208): plus a per-frame flag, not cached, for BluePilot's highway braking hold
+      CC_SP.params = self.published_params() + [self.mav_curve_braking_entry(sm)]
 
     return CC_SP
+
+  # Maverick tune (byu208)
+  @staticmethod
+  def mav_curve_braking(sm: messaging.SubMaster) -> bool:
+    """True while a Smart Cruise Control curve speed (camera or map) sets the cruise target and the cruise law is the
+    binding plan source: the car code then lets that braking through BluePilot's highway hold (longitudinal_ext.py)."""
+    if not (sm.alive['longitudinalPlan'] and sm.alive['longitudinalPlanSP']):
+      return False
+    return (str(sm['longitudinalPlan'].longitudinalPlanSource) == 'cruise' and
+            str(sm['longitudinalPlanSP'].longitudinalPlanSource) in ('sccVision', 'sccMap'))
+
+  @staticmethod
+  def mav_curve_braking_entry(sm: messaging.SubMaster) -> dict:
+    try:
+      on = ControlsExt.mav_curve_braking(sm)
+    except Exception:
+      on = False
+    return {"key": "MavCurveBraking", "value": b"1" if on else b"0"}
+  # End Maverick tune
 
   def published_params(self) -> list[dict]:
     """The settings published to the car code, re-read from Params every BP_PARAMS_REFRESH_PERIOD.

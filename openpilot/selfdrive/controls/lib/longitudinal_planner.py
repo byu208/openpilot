@@ -17,16 +17,40 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanSource as LongitudinalPlanSourceSP
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
 A_CRUISE_MIN = -0.5
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
+# Maverick tune (byu208): a curve speed from Smart Cruise Control (camera or map) may brake down to -MavCurveBrake
+# instead of A_CRUISE_MIN; set-speed changes and everything else keep A_CRUISE_MIN. Hard bounds whatever the file says.
+MAV_CURVE_SOURCES = (LongitudinalPlanSourceSP.sccVision, LongitudinalPlanSourceSP.sccMap)
+MAV_CURVE_DECEL_RANGE = (-A_CRUISE_MIN, 1.5)  # m/s^2, magnitude: never gentler than stock, never more than 1.5
 
-def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt):
+
+def mav_curve_accel_min() -> float:
+  """The cruise law's braking floor for a curve speed: -MavCurveBrake, within MAV_CURVE_DECEL_RANGE."""
+  from openpilot.common import maverick_settings as mav
+  try:
+    decel = float(mav.get("MavCurveBrake"))
+  except Exception:
+    decel = float(mav.SETTINGS["MavCurveBrake"][0])
+  if decel != decel:  # NaN
+    decel = float(mav.SETTINGS["MavCurveBrake"][0])
+  return -float(np.clip(abs(decel), *MAV_CURVE_DECEL_RANGE))
+
+
+def cruise_accel_min(source) -> float:
+  """The cruise law's braking floor for this Smart Cruise Control plan source."""
+  return mav_curve_accel_min() if source in MAV_CURVE_SOURCES else A_CRUISE_MIN
+# End Maverick tune
+
+
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
   target_accel = smooth_value(v_cruise - v_ego, a_cruise_prev, tau=1.0, dt=dt)
-  target_accel = np.clip(target_accel, A_CRUISE_MIN, ACCEL_MAX)
+  target_accel = np.clip(target_accel, a_min, ACCEL_MAX)
   j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
 
@@ -115,7 +139,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt)
+    # Maverick tune (byu208): a curve speed from Smart Cruise Control may brake harder than a set-speed change
+    self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt,
+                                     a_min=cruise_accel_min(self.source))
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)

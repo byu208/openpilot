@@ -24,6 +24,15 @@ BPX_LONG_PARAMS = {
 MAX_URBAN_SPEED_MPH = 45.0
 FOLLOWING_ACCEL_ROC = 0.002  # max accel change per step in following mode
 
+# Maverick tune (byu208): curve braking. The host publishes MavCurveBraking=1 while a Smart Cruise Control curve
+# speed (camera or map) is what the planner is braking for. Then the no-lead hold at 0 does not apply and the brake
+# onset is limited to a comfortable 1.0 m/s^3 instead of 0.1 m/s^3; after the curve, the brake is let go at the
+# same 1.0 m/s^3 until it meets BluePilot's own value. Lead and collision handling are unchanged: a close lead still
+# skips the onset limit, and nothing here asks for more braking than openpilot's request.
+MAV_CURVE_FLAGS = {"MavCurveBraking": False}
+MAV_CURVE_BRAKE_JERK = 1.0  # m/s^3
+MAV_CURVE_ACCEL_ROC = MAV_CURVE_BRAKE_JERK * 0.02  # per 20 ms ACCDATA step
+
 # brake and pre-charge hysteresis, m/s^2
 BRAKE_ACTUATE_TARGET = -0.14
 BRAKE_ACTUATE_RELEASE = -0.06
@@ -36,6 +45,7 @@ class LongitudinalExt:
     self.bp_accel_last = 0.0
     self.bp_speed_allow = False
     self.op_brake_actuate_last = False
+    self.mav_curve_release = False  # Maverick tune: letting go of curve braking
 
   def update(self, CC, CC_SP, CS, op_accel: float, op_gas: float, accel_due_to_pitch: float):
     """Returns (accel, gas, brake_actuate, precharge_actuate) for the ACCDATA message."""
@@ -60,6 +70,7 @@ class LongitudinalExt:
     accel, gas = op_accel, op_gas
     brake_actuate = precharge_actuate = op_brake_actuate
     if not disable_bp_long:
+      curve = published_bool(CC_SP, "MavCurveBraking", MAV_CURVE_FLAGS)  # Maverick tune
       lead = CC_SP.leadOne if CC_SP.leadOne.status else None
       v_ego = max(CS.out.vEgo, 0.5)
       lead_time_sec = 999.0
@@ -84,7 +95,7 @@ class LongitudinalExt:
             min_gas = max_gas = 0.0
         elif v_rel <= 0.1:  # pacing: capped gas
           min_gas, max_gas = 0.0, 0.2 + accel_due_to_pitch
-      else:
+      elif not curve:  # Maverick tune: a curve speed may brake with no lead
         # BP7 behavior, kept for the port: with no lead, accel is held at 0 (no braking) while BP
         # longitudinal applies (#16 follow-up)
         min_accel = max_accel = 0
@@ -94,7 +105,17 @@ class LongitudinalExt:
 
       # dampen the initial brake hit unless a collision is close
       if ttc_sec > 8.0 and lead_time_sec > 0.5:
-        bp_accel = float(np.clip(bp_accel, self.bp_accel_last - FOLLOWING_ACCEL_ROC, 999))
+        roc = MAV_CURVE_ACCEL_ROC if curve else FOLLOWING_ACCEL_ROC  # Maverick tune: 1.0 m/s^3 for a curve
+        bp_accel = float(np.clip(bp_accel, self.bp_accel_last - roc, 999))
+
+      # Maverick tune: after curve braking, let go of the brake at MAV_CURVE_BRAKE_JERK, not in one step
+      if curve:
+        self.mav_curve_release = True
+      elif self.mav_curve_release:
+        if bp_accel > self.bp_accel_last + MAV_CURVE_ACCEL_ROC:
+          bp_accel = self.bp_accel_last + MAV_CURVE_ACCEL_ROC
+        else:
+          self.mav_curve_release = False
 
       bp_brake_actuate = bp_accel < BRAKE_ACTUATE_TARGET
       bp_precharge_actuate = bp_accel < PRECHARGE_ACTUATE_TARGET

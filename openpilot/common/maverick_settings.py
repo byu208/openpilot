@@ -31,7 +31,8 @@ SETTINGS: dict[str, tuple] = {
   "MavVisionCurve": (True, None, None),  # slow for curves the camera sees (sunnypilot SCC-V), whatever its own toggle
   "MavMapCurve": (True, None, None),  # slow for curves on the offline map (sunnypilot SCC-M), whatever its own toggle
   "MavCurveLeadTime": (2.5, 1.0, 5.0),  # s: be down to the map curve speed this long before the curve
-  "MavCurveBrake": (0.8, 0.5, 1.2),  # m/s^2: planned slowdown for a map curve; gentler starts it earlier
+  "MavCurveBrake": (0.8, 0.5, 1.2),  # m/s^2: strongest curve slowdown (camera or map); the map plans its start with it
+  "MavMapNeedsCamera": (True, None, None),  # act on a map curve only while the camera also sees a curve ahead
   # turns
   "MavTurnAssist": (True, None, None),  # blinker held below LaneTurnValue asks the model to turn (sunnypilot lane turn)
 }

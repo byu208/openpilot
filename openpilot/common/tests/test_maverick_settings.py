@@ -68,7 +68,7 @@ class TestMaverickSettings(unittest.TestCase):
       self.assertEqual(mav.SETTINGS[key][0], default, key)
 
   def test_curve_and_turn_switches_default_on(self):
-    for key in ("MavVisionCurve", "MavMapCurve", "MavTurnAssist"):
+    for key in ("MavVisionCurve", "MavMapCurve", "MavTurnAssist", "MavMapNeedsCamera"):
       self.assertIs(mav.on(key), True, key)
     mav.put("MavMapCurve", False)
     self.assertIs(mav.on("MavMapCurve"), False)

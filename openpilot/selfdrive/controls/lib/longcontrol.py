@@ -9,6 +9,19 @@ CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
 
+# Maverick tune (byu208): anti-windup. When the car code holds the brake request back from what this controller asks
+# (BluePilot's highway hold at 0 or its slow brake onset), integrating the remaining error only winds the request
+# further down, and the truck then keeps braking after the plan has let go. Freeze the integrator while the accel
+# actually sent is more than this above the request and the error would push the request further down.
+ANTI_WINDUP_GAP = 0.2  # m/s^2
+
+
+def windup_blocked(accel_sent: float | None, accel_requested: float, error: float) -> bool:
+  """True while the car code holds the braking back by more than ANTI_WINDUP_GAP and the error asks for more braking."""
+  if accel_sent is None:
+    return False
+  return accel_sent - accel_requested > ANTI_WINDUP_GAP and error < 0.0
+
 
 def long_control_state_trans(CP_SP, active, long_control_state,
                              should_stop, brake_pressed, cruise_standstill):
@@ -51,8 +64,9 @@ class LongControl:
   def reset(self):
     self.pid.reset()
 
-  def update(self, active, CS, a_target, should_stop, accel_limits):
-    """Update longitudinal control. This updates the state machine and runs a PID loop"""
+  def update(self, active, CS, a_target, should_stop, accel_limits, accel_sent=None):
+    """Update longitudinal control. This updates the state machine and runs a PID loop.
+    accel_sent (Maverick tune): the accel the car code last sent (carOutput), for the anti-windup; None turns it off."""
     self.pid.neg_limit = accel_limits[0]
     self.pid.pos_limit = accel_limits[1]
 
@@ -73,8 +87,9 @@ class LongControl:
 
     else:  # LongCtrlState.pid
       error = a_target - CS.aEgo
+      freeze = windup_blocked(accel_sent, self.last_output_accel, error)  # Maverick tune: anti-windup
       output_accel = self.pid.update(error, speed=CS.vEgo,
-                                     feedforward=a_target)
+                                     feedforward=a_target, freeze_integrator=freeze)
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel

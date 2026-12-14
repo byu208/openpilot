@@ -114,10 +114,22 @@ class MaverickTuneSection:
       lambda: tr("Map Curve: Slow Down Early"),
       lambda: tr("Be down to the curve speed this many seconds before a map curve. Higher slows down sooner. Default 2.5."),
       "MavCurveLeadTime", 0.5, suffix=" s", enabled=map_on)
+    self.map_needs_camera_toggle = toggle_item(
+      lambda: tr("Map Curves: Wait For The Camera"),
+      lambda: tr("Slow for a map curve only once the camera also sees a curve ahead. This stops slowdowns for curves "
+                 "the truck is not on (a nearby ramp or a map error); for a real curve the map slowdown starts "
+                 "about a quarter second later. Off: the map alone decides."),
+      initial_state=bool(mav.get("MavMapNeedsCamera")),
+      callback=lambda state: _put_bool("MavMapNeedsCamera", state),
+      enabled=map_on,
+    )
+    def curves_on() -> bool:
+      return bool(mav.get("MavMapCurve")) or bool(mav.get("MavVisionCurve"))
     self.curve_brake = _stepper(
-      lambda: tr("Map Curve: Slowdown Strength"),
-      lambda: tr("Planned slowdown for a map curve (m/s per second). Lower is gentler and starts sooner. Default 0.8."),
-      "MavCurveBrake", 0.1, enabled=map_on)
+      lambda: tr("Curve Slowdown Strength"),
+      lambda: tr("Strongest braking for a curve, camera or map (m/s per second; set-speed changes stay at 0.5). The map "
+                 "also plans when to start slowing with it: lower is gentler and starts sooner. Default 0.8."),
+      "MavCurveBrake", 0.1, enabled=curves_on)
     self.turn_assist_toggle = toggle_item(
       lambda: tr("Blinker Turn Assist"),
       lambda: tr("Below the Lane Turn speed (19 mph by default), holding the blinker asks openpilot to steer into the "
@@ -137,7 +149,8 @@ class MaverickTuneSection:
   def items(self) -> list:
     return [self.launch_toggle, self.launch_strength, self.launch_ramp, self.rpm_limit,
             self.resume_toggle, self.resume_speed, self.resume_gap,
-            self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.curve_lead, self.curve_brake,
+            self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.map_needs_camera_toggle,
+            self.curve_lead, self.curve_brake,
             self.turn_assist_toggle, self.reset_btn]
 
   def refresh(self) -> None:
@@ -145,6 +158,7 @@ class MaverickTuneSection:
     self.resume_toggle.action_item.set_state(bool(mav.get("MavAutoResume")))
     self.vision_curve_toggle.action_item.set_state(bool(mav.get("MavVisionCurve")))
     self.map_curve_toggle.action_item.set_state(bool(mav.get("MavMapCurve")))
+    self.map_needs_camera_toggle.action_item.set_state(bool(mav.get("MavMapNeedsCamera")))
     self.turn_assist_toggle.action_item.set_state(bool(mav.get("MavTurnAssist")))
 
   def _reset(self) -> None:

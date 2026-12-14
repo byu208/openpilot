@@ -36,6 +36,14 @@ TARGET_OFFSET = 1.0  # seconds - This controls how soon before the curve you rea
 # TARGET_LAT_ACCEL 2.0 m/s^2 (nothing here sets MapTargetLatA), which is the Ford Q3 EPS limit itself.
 MAPD_TARGET_LAT_ACCEL = 2.0
 
+# MavMapNeedsCamera: a map curve speed applies only while the camera also sees a curve, i.e. the lateral accel SCC-V
+# predicts from the driving model (97th percentile of the plan) is at least CAMERA_CURVE_ON m/s^2, until it falls
+# below CAMERA_CURVE_OFF. From route 00000005 (2026-12-14): a phantom map curve on a straight freeway peaked at
+# 1.15 (during a lane change) and 0.80-1.11 before it, so 0.8 would have let 4 s of it through; the real curves
+# crossed 1.3 within 0.25 s of the map turning (freeway) or were already above 1.9 (surface streets).
+CAMERA_CURVE_ON = 1.3  # m/s^2, SCC-V's own entering threshold
+CAMERA_CURVE_OFF = 1.0  # m/s^2
+
 
 def _maverick_map_settings() -> tuple[bool, float, float, float]:
   """(switch on, sideways limit m/s^2, lead time s, planned slowdown m/s^2, negative) from the Maverick settings."""
@@ -124,12 +132,32 @@ class SmartCruiseControlMap:
     self.lat_accel = MAPD_TARGET_LAT_ACCEL
     self.target_offset = TARGET_OFFSET
     self.target_accel = TARGET_ACCEL
+    self.needs_camera = False
+    self.camera_sees_curve = False
+    self.camera_gated = False  # the map wants to slow but the camera sees no curve
     self._read_maverick()
     # End Maverick tune
 
   def _read_maverick(self) -> None:
     if self.maverick:
       self.mav_on, self.lat_accel, self.target_offset, self.target_accel = _maverick_map_settings()
+      from openpilot.common import maverick_settings as mav
+      self.needs_camera = mav.on("MavMapNeedsCamera")
+
+  def apply_camera_gate(self, predicted_lat_accel: float) -> None:
+    """Maverick tune (MavMapNeedsCamera): after update(), drop the map's curve speed while the camera (the SCC-V
+    predicted lateral accel, m/s^2) sees no curve. Hysteresis CAMERA_CURVE_ON / CAMERA_CURVE_OFF."""
+    if not self.long_enabled or predicted_lat_accel != predicted_lat_accel:  # disengaged or NaN
+      self.camera_sees_curve = False
+    elif predicted_lat_accel >= CAMERA_CURVE_ON:
+      self.camera_sees_curve = True
+    elif predicted_lat_accel < CAMERA_CURVE_OFF:
+      self.camera_sees_curve = False
+
+    self.camera_gated = self.maverick and self.needs_camera and self.is_active and not self.camera_sees_curve
+    if self.camera_gated:
+      self.is_active = False
+      self.output_v_target = V_CRUISE_UNSET
 
   def get_v_target_from_control(self) -> float:
     if self.is_active:

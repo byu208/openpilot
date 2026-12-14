@@ -112,5 +112,65 @@ class TestLongitudinalExt(unittest.TestCase):
     self.assertEqual(gas, CarControllerParams.INACTIVE_GAS)
 
 
+INACTIVE = CarControllerParams.INACTIVE_GAS
+
+
+class TestMaverickCurveBraking(unittest.TestCase):
+  """Maverick tune (byu208): MavCurveBraking lets a curve speed brake through the highway hold, at 1.0 m/s^3."""
+  def setUp(self):
+    self.ext = LongitudinalExt()
+
+  def run_at(self, mph, op_accel, frames=1, lead=None, curve=True):
+    out = None
+    for _ in range(frames):
+      out = self.ext.update(ACTIVE, cc_sp(lead, MavCurveBraking=b"1" if curve else b"0"), cs(mph), op_accel, INACTIVE, 0.0)
+    return out
+
+  def test_no_lead_curve_brakes_with_1_m_s3_onset(self):
+    accel, _, brake, precharge = self.run_at(65, -0.6)
+    self.assertAlmostEqual(accel, -0.02)
+    accel, _, brake, precharge = self.run_at(65, -0.6, frames=29)  # 0.6 s at 1.0 m/s^3
+    self.assertAlmostEqual(accel, -0.6)
+    self.assertTrue(brake and precharge)
+
+  def test_no_lead_without_flag_still_holds(self):
+    accel, _, brake, _ = self.run_at(65, -0.6, frames=50, curve=False)
+    self.assertEqual(accel, 0.0)
+    self.assertFalse(brake)
+
+  def test_flag_unpublished_is_bluepilot(self):
+    self.ext.update(ACTIVE, cc_sp(None), cs(65), -0.6, INACTIVE, 0.0)
+    accel, _, _, _ = self.ext.update(ACTIVE, cc_sp(None), cs(65), -0.6, INACTIVE, 0.0)
+    self.assertEqual(accel, 0.0)
+
+  def test_fast_lead_curve_onset_is_1_m_s3(self):
+    lead = {"dRel": 60.0, "vRel": -1.0, "vLead": 24.0}  # BluePilot alone would ramp at 0.1 m/s^3
+    accel, _, _, _ = self.run_at(55, -1.0, frames=10, lead=lead)
+    self.assertAlmostEqual(accel, -0.2)
+
+  def test_close_lead_still_skips_the_onset_limit(self):
+    lead = {"dRel": 20.0, "vRel": -5.0, "vLead": 20.0}  # ttc 4 s: braking goes straight through, as in BluePilot
+    accel, _, _, _ = self.run_at(55, -2.0, lead=lead)
+    self.assertEqual(accel, -2.0)
+
+  def test_never_more_braking_than_requested(self):
+    accel, _, _, _ = self.run_at(65, -0.3, frames=100)
+    self.assertAlmostEqual(accel, -0.3)
+
+  def test_release_after_curve_ramps_at_1_m_s3(self):
+    self.run_at(65, -1.0, frames=60)
+    accel, _, _, _ = self.run_at(65, -0.2, curve=False)  # curve ends, no lead: BluePilot would jump to 0
+    self.assertAlmostEqual(accel, -0.98)
+    accel, _, _, _ = self.run_at(65, -0.2, frames=50, curve=False)
+    self.assertAlmostEqual(accel, 0.0)
+    self.assertFalse(self.ext.mav_curve_release)
+    accel, _, _, _ = self.run_at(65, -0.6, frames=5, curve=False)  # then BluePilot as before: held at 0
+    self.assertEqual(accel, 0.0)
+
+  def test_below_50_mph_is_upstream_with_flag(self):
+    accel, _, _, _ = self.run_at(40, -1.0)
+    self.assertEqual(accel, -1.0)
+
+
 if __name__ == '__main__':
   unittest.main()
