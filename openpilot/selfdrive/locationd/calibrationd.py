@@ -20,6 +20,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process
 from openpilot.common.transformations.orientation import rot_from_euler, euler_from_rot
 from openpilot.common.swaglog import cloudlog
+from openpilot.common import maverick_settings as mav
 
 MIN_SPEED_FILTER = 15 * CV.MPH_TO_MS
 MAX_VEL_ANGLE_STD = np.radians(0.25)
@@ -37,6 +38,20 @@ MAX_ALLOWED_PITCH_SPREAD = np.radians(4)
 RPY_INIT = np.array([0.0,0.0,0.0])
 WIDE_FROM_DEVICE_EULER_INIT = np.array([0.0, 0.0, 0.0])
 HEIGHT_INIT = np.array([1.22])
+
+# Maverick tune (byu208), MavFastCalib: faster re-learning after the device is re-seated on its mount.
+# At boot a saved calibration of more than FAST_CALIB_BLOCKS blocks counts as only FAST_CALIB_BLOCKS valid
+# blocks. reset() has filled every slot with the saved value and writing starts at slot 0, so the window is
+# 15 slots (the current block is excluded) and each new 5 s block replaces one saved slot: a re-seat is fully
+# learned after 15 blocks = 75 s of qualifying driving (upstream 49 blocks), then the window grows back to 50.
+# 16, not 10: a 9-slot window stepped the output by up to 0.14 deg per block on the morning routes (a 1 deg
+# re-seat plus 0.4 deg block noise, over 9); 15 slots keep every step under 0.1 deg. The status stays
+# calibrated throughout (FAST_CALIB_BLOCKS >= INPUTS_NEEDED). A constant on purpose, not a menu value.
+FAST_CALIB_BLOCKS = 16
+# With MavFastCalib the calibration is also saved after every second completed block while calibrated (a
+# superset of the upstream saves after blocks 5, 15, 25, 35, 45), so a drive loses at most about 10 s of
+# qualifying driving at shutdown instead of up to 50 s. At most one write per 10 s of qualifying driving.
+FAST_CALIB_SAVE_EVERY = 2
 
 # These values are needed to accommodate the model frame in the narrow cam
 if HARDWARE.get_device_type() == 'mici':
@@ -87,6 +102,9 @@ class Calibrator:
         cloudlog.exception("Error reading cached CalibrationParams")
 
     self.reset(rpy_init, valid_blocks, wide_from_device_euler, height)
+    self.fast_calib = param_put and mav.on("MavFastCalib")
+    if self.fast_calib and self.valid_blocks > FAST_CALIB_BLOCKS:
+      self.valid_blocks = FAST_CALIB_BLOCKS  # see FAST_CALIB_BLOCKS
     self.seeded = self.valid_blocks > 0
     self.update_status()
 
@@ -168,6 +186,9 @@ class Calibrator:
       self.cal_status = log.ExtrinsicsCalibration.Status.recalibrating
 
     write_this_cycle = (self.idx == 0) and (self.block_idx % (INPUTS_WANTED//5) == 5)
+    if self.fast_calib and self.idx == 0 and self.block_idx % FAST_CALIB_SAVE_EVERY == 1 and \
+       self.cal_status == log.ExtrinsicsCalibration.Status.calibrated:
+      write_this_cycle = True
     if self.param_put and write_this_cycle:
       self.params.put("CalibrationParams", self.get_msg(True).to_bytes())
 

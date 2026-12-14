@@ -35,6 +35,8 @@ SETTINGS: dict[str, tuple] = {
   "MavMapNeedsCamera": (True, None, None),  # act on a map curve only while the camera also sees a curve ahead
   # turns
   "MavTurnAssist": (True, None, None),  # blinker held below LaneTurnValue asks the model to turn (sunnypilot lane turn)
+  # camera calibration
+  "MavFastCalib": (True, None, None),  # calibrationd: a saved calibration counts as 16 of 50 blocks at start (re-learns in 75 s), saved more often
 }
 
 

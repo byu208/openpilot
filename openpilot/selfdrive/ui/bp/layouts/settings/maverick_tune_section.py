@@ -138,6 +138,14 @@ class MaverickTuneSection:
       initial_state=bool(mav.get("MavTurnAssist")),
       callback=lambda state: _put_bool("MavTurnAssist", state),
     )
+    self.fast_calib_toggle = toggle_item(
+      lambda: tr("Calibration: Re-learn Quickly After Remount"),
+      lambda: tr("If the device sits a little differently after it goes back on its mount, learn the new angle "
+                 "within about 75 seconds of steady straight driving above 15 mph, instead of over several drives. "
+                 "Steering stays available throughout. Takes effect at the next drive. Off: stock calibration."),
+      initial_state=bool(mav.get("MavFastCalib")),
+      callback=lambda state: _put_bool("MavFastCalib", state),
+    )
 
     self.reset_btn = button_item(
       lambda: tr("Reset Maverick Tune"),
@@ -151,7 +159,7 @@ class MaverickTuneSection:
             self.resume_toggle, self.resume_speed, self.resume_gap,
             self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.map_needs_camera_toggle,
             self.curve_lead, self.curve_brake,
-            self.turn_assist_toggle, self.reset_btn]
+            self.turn_assist_toggle, self.fast_calib_toggle, self.reset_btn]
 
   def refresh(self) -> None:
     self.launch_toggle.action_item.set_state(bool(mav.get("MavLaunchGovernor")))
@@ -160,6 +168,7 @@ class MaverickTuneSection:
     self.map_curve_toggle.action_item.set_state(bool(mav.get("MavMapCurve")))
     self.map_needs_camera_toggle.action_item.set_state(bool(mav.get("MavMapNeedsCamera")))
     self.turn_assist_toggle.action_item.set_state(bool(mav.get("MavTurnAssist")))
+    self.fast_calib_toggle.action_item.set_state(bool(mav.get("MavFastCalib")))
 
   def _reset(self) -> None:
     try:
