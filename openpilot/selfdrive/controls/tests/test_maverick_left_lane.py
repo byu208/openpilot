@@ -78,8 +78,8 @@ class TestTopology(unittest.TestCase):
       self.assertTrue(lane_topology(frame(p0=p0, ll0=-1.8 - 0.8)).ok, p0)  # the far-left line on the edge
 
   def test_left_edge_must_be_confident_and_close(self):
-    self.assertFalse(lane_topology(frame(re0_std=0.7)).leftmost)
-    self.assertTrue(lane_topology(frame(re0_std=0.6)).leftmost)
+    self.assertFalse(lane_topology(frame(re0_std=0.55)).leftmost)  # 1 - std 0.45 < 0.5
+    self.assertTrue(lane_topology(frame(re0_std=0.45)).leftmost)
     self.assertFalse(lane_topology(frame(re0_gap=2.6)).leftmost)
     self.assertTrue(lane_topology(frame(re0_gap=2.3)).leftmost)
     self.assertFalse(lane_topology(frame(re0_gap=-0.6)).leftmost)  # edge well inside our lane: not trusted
@@ -90,12 +90,14 @@ class TestTopology(unittest.TestCase):
     try:
       ml.LEFT_EDGE_GAP_RANGE = (-0.5, 9.0)
       self.assertFalse(lane_topology(frame(ll0=-1.8 - 3.5, p0=0.8, re0_gap=4.0)).leftmost)
-      self.assertTrue(lane_topology(frame(ll0=-1.8 - 3.5, p0=0.3, re0_gap=4.0)).leftmost)
+      self.assertTrue(lane_topology(frame(ll0=-1.8 - 3.5, p0=0.25, re0_gap=4.0)).leftmost)
     finally:
       ml.LEFT_EDGE_GAP_RANGE = old
 
   def test_multilane_needs_a_lane_on_the_right(self):
-    self.assertFalse(lane_topology(frame(p3=0.3, re1=1.8 + 3.0)).multilane)  # far-right line weak, edge near
+    self.assertFalse(lane_topology(frame(p3=0.3, re1=1.8 + 3.0)).multilane)  # far-right line on the near edge
+    self.assertFalse(lane_topology(frame(p3=0.25, re1_std=0.8)).multilane)  # far-right line too weak
+    self.assertTrue(lane_topology(frame(p3=0.35, re1_std=0.8)).multilane)  # 0.3-0.5 at lane spacing counts (fitted)
     self.assertFalse(lane_topology(frame(ll3=1.8 + 2.0, re1=1.8 + 2.6)).multilane)  # a bike-lane line, not a lane
     self.assertFalse(lane_topology(frame(ll3=1.8 + 4.6, re1=1.8 + 4.9)).multilane)  # too far for a lane line
     self.assertFalse(lane_topology(frame(ll3=1.8 + 3.0, re1=1.8 + 3.1)).multilane)  # line on the edge: shoulder
@@ -171,25 +173,25 @@ class TestLeftLaneBias(unittest.TestCase):
     self.assertFalse(run(b, 39).active)
     self.assertTrue(run(b, 1).active)
 
-  def test_leaves_after_one_second(self):
+  def test_leaves_after_three_seconds(self):
     b = LeftLaneBias()
     run(b, 40)
-    self.assertFalse(run(b, 19, f=MIDDLE) is None)
+    self.assertFalse(run(b, 59, f=MIDDLE) is None)
     self.assertTrue(b.state.active)
     self.assertFalse(run(b, 1, f=MIDDLE).active)
 
   def test_a_good_frame_while_leaving_keeps_it(self):
     b = LeftLaneBias()
     run(b, 40)
-    run(b, 15, f=MIDDLE)
+    run(b, 55, f=MIDDLE)
     run(b, 1)
-    run(b, 15, f=MIDDLE)
+    run(b, 55, f=MIDDLE)
     self.assertTrue(b.state.active)
 
   def test_missing_frames_count_as_false(self):
     b = LeftLaneBias()
     run(b, 40)
-    self.assertFalse(run(b, 20, f=None).active)
+    self.assertFalse(run(b, 60, f=None).active)
 
   def test_ramp_both_ways(self):
     b = LeftLaneBias()
@@ -201,7 +203,7 @@ class TestLeftLaneBias(unittest.TestCase):
     self.assertAlmostEqual(shifts[-1], 0.15)
     self.assertAlmostEqual(shifts[29], 0.15)  # 0.15 m at 0.1 m/s: 1.5 s (30 frames)
     self.assertLess(shifts[28], 0.15)
-    run(b, 19, f=MIDDLE)
+    run(b, 59, f=MIDDLE)
     self.assertAlmostEqual(b.state.shift, 0.15)
     downs = [run(b, 1, f=MIDDLE).shift for _ in range(40)]  # leaves on the first of these, then ramps down
     self.assertGreater(downs[0], 0.14)
@@ -351,7 +353,7 @@ class TestLowSpeed(unittest.TestCase):
     self.assertFalse(run(b, 1, v=0.0, lat=False, blinker=True, low=True).active)
     self.assertFalse(run(b, 200, v=0.0, lat=False, low=True).active)  # and does not come back while stopped
 
-  def test_longer_exit_below_9_mps(self):
+  def test_exit_debounce_below_and_above_9_mps(self):
     b = LeftLaneBias()
     run(b, 100, v=5.0, low=True)
     self.assertTrue(run(b, int(ml.EXIT_S_LOW / ml.DT) - 1, f=MIDDLE, v=5.0, low=True).active)

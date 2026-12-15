@@ -13,9 +13,9 @@ monitoring. Off (or never active): the shift is exactly 0.0 and the lateral is u
 Inputs are plain floats (ModelFrame), so the detector is a pure function that can be tested without the messaging
 stack. Lines and edges are read at the nearest model point (x index 0), as the lane-positioning blend does.
 
-THRESHOLDS ARE PROVISIONAL (2026-12-15): the saved qlogs carry no modelV2 (no outer lane lines, no road edges), so
-they were set from the model's geometry and sunnypilot's road-edge detector (relc.py), not fitted to logged drives.
-Fit them from rlogs with the left-lane rlog analysis script before this is promoted to the device branch.
+Thresholds fitted 2026-12-15 on the rlogs of four logged drives (about 55 min of lateral-active driving; freeway and
+multilane surface streets): see the constants below. The provisional values they replaced were set from the model's
+geometry and sunnypilot's road-edge detector (relc.py).
 
 Low speed (MavLeftLaneLowSpeed, default off until measured on a drive): BluePilot's lane positioning does nothing below
 9 m/s, where motorcycles split lanes most (slow and stop-and-go traffic). With the switch on, detection runs down to
@@ -27,7 +27,7 @@ bounded curvature correction toward the shifted target that fades out as BluePil
 import math
 from dataclasses import dataclass
 
-# --- lane topology (PROVISIONAL, see above) ---
+# --- lane topology (fitted 2026-12-15, see above) ---
 # Our own lane: the lane-positioning blend is fully on the lane lines when min(pL, pR, width tolerance) >= 0.8
 # (lateral_curv_ext.py: min_laneline_confidence_bp [0.6, 0.8]; width tolerance interp(w, [3.75, 4.25], [0.81, 0.59])).
 OWN_LINE_CONF_MIN = 0.8
@@ -35,10 +35,16 @@ OWN_WIDTH_RANGE = (2.4, 4.6)  # m, a plausible own lane (outside it the lines ar
 
 # Leftmost lane: the left road edge (roadEdges[0], drawn red in the UI) is confident and lies just beyond our left
 # line, and nothing that looks like a lane lies between them.
-LEFT_EDGE_CONF_MIN = 0.35  # 1 - roadEdgeStds[0]; sunnypilot relc EDGE_PROB, also the UI's red-line alpha basis
+# Logged: with the edge 0-2.4 m beyond our left line, 1 - std is 0.63-0.77 at the median (p5 0.33-0.49); edges further
+# out are mostly unsure (median -0.2 to 0.2). 0.5 is the valley between the two (was 0.35, relc's EDGE_PROB).
+LEFT_EDGE_CONF_MIN = 0.5  # 1 - roadEdgeStds[0]
+# Logged: confident left gaps form one group at 0.3-2.0 m and another from about 2.8 m (a lane to the left); 2.4 is in
+# the valley between them (unchanged).
 LEFT_EDGE_GAP_RANGE = (-0.5, 2.4)  # m, edge beyond our left line; a lane to the left would put it >= ~2.7 m out
-LANE_SPACING_RANGE = (2.7, 4.2)  # m, spacing of a neighbouring lane's line
-FAR_LINE_PROB_MIN = 0.5  # an outer line (laneLines[0] or [3]) counts as a lane line at or above this
+LANE_SPACING_RANGE = (2.7, 4.2)  # m, spacing of a neighbouring lane's line (unchanged; bike and parking lanes log ~2.5)
+# Logged: in the leftmost lane the far-right line sat at lane spacing (p5-p95 2.7-3.7 m) but with a median probability
+# of only 0.28-0.48, so 0.5 missed the lane to the right half the time and the state flickered. 0.3 (was 0.5).
+FAR_LINE_PROB_MIN = 0.3  # an outer line (laneLines[0] or [3]) counts as a lane line at or above this
 EDGE_INSIDE_MARGIN = 0.3  # m, an outer line counts as a lane only if it lies this far inside its road edge
 
 # Multilane: a lane exists to our right: the far-right line (laneLines[3]) is confident, a lane width right of our
@@ -54,7 +60,8 @@ STANDSTILL_HOLD_S = 60.0  # s a held state survives below V_HOLD (a long red lig
 EXIT_S_LOW = 3.0  # s: exit debounce below 9 m/s with MavLeftLaneLowSpeed on (cars hide the lines in dense traffic)
 HOLDOFF_S = 3.0  # s after a blinker or a lane change before the condition may count again
 ENTER_S = 2.0  # s the condition must hold before the shift starts
-EXIT_S = 1.0  # s the condition must fail before the shift goes away
+EXIT_S = 3.0  # s the condition must fail before the shift goes away (fitted: was 1.0; 1 s gave 7 of 13 activations
+#               under 5 s on the logged drives, 3 s gives 3 of 14, and lane positioning needs 10-15 s to move over)
 RAMP_RATE = 0.1  # m/s: the applied shift moves at most this fast, both ways
 DT = 0.05  # s, one modelV2 frame
 
