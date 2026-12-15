@@ -26,11 +26,11 @@ FOLLOWING_ACCEL_ROC = 0.002  # max accel change per step in following mode
 
 # Maverick tune (byu208): curve braking. The host publishes MavCurveBraking=1 while a Smart Cruise Control curve
 # speed (camera or map) is what the planner is braking for. Then the no-lead hold at 0 does not apply and the brake
-# onset is limited to a comfortable 1.0 m/s^3 instead of 0.1 m/s^3; after the curve, the brake is let go at the
-# same 1.0 m/s^3 until it meets BluePilot's own value. Lead and collision handling are unchanged: a close lead still
+# onset is limited to MAV_CURVE_BRAKE_JERK (1.5 m/s^3) instead of 0.1 m/s^3; after the curve, the brake is let go at
+# the same rate until it meets BluePilot's own value. Lead and collision handling are unchanged: a close lead still
 # skips the onset limit, and nothing here asks for more braking than openpilot's request.
 MAV_CURVE_FLAGS = {"MavCurveBraking": False}
-MAV_CURVE_BRAKE_JERK = 1.0  # m/s^3
+MAV_CURVE_BRAKE_JERK = 1.5  # m/s^3 (1.0 until 2026-12-15: matches the planner's curve jerk, longitudinal_planner.py)
 MAV_CURVE_ACCEL_ROC = MAV_CURVE_BRAKE_JERK * 0.02  # per 20 ms ACCDATA step
 
 # brake and pre-charge hysteresis, m/s^2

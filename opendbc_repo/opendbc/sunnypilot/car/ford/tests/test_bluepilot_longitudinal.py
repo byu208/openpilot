@@ -116,7 +116,8 @@ INACTIVE = CarControllerParams.INACTIVE_GAS
 
 
 class TestMaverickCurveBraking(unittest.TestCase):
-  """Maverick tune (byu208): MavCurveBraking lets a curve speed brake through the highway hold, at 1.0 m/s^3."""
+  """Maverick tune (byu208): MavCurveBraking lets a curve speed brake through the highway hold, at 1.5 m/s^3
+  (1.0 until 2026-12-15)."""
   def setUp(self):
     self.ext = LongitudinalExt()
 
@@ -126,10 +127,17 @@ class TestMaverickCurveBraking(unittest.TestCase):
       out = self.ext.update(ACTIVE, cc_sp(lead, MavCurveBraking=b"1" if curve else b"0"), cs(mph), op_accel, INACTIVE, 0.0)
     return out
 
-  def test_no_lead_curve_brakes_with_1_m_s3_onset(self):
+  def test_curve_jerk_constant(self):
+    from opendbc.sunnypilot.car.ford.bluepilot import longitudinal_ext as le
+    self.assertEqual(le.MAV_CURVE_BRAKE_JERK, 1.5)
+    self.assertAlmostEqual(le.MAV_CURVE_ACCEL_ROC, 0.03)
+
+  def test_no_lead_curve_brakes_with_1_5_m_s3_onset(self):
     accel, _, brake, precharge = self.run_at(65, -0.6)
-    self.assertAlmostEqual(accel, -0.02)
-    accel, _, brake, precharge = self.run_at(65, -0.6, frames=29)  # 0.6 s at 1.0 m/s^3
+    self.assertAlmostEqual(accel, -0.03)
+    accel, _, brake, precharge = self.run_at(65, -0.6, frames=18)  # 19 frames: 0.4 s at 1.5 m/s^3 reaches -0.57
+    self.assertAlmostEqual(accel, -0.57)
+    accel, _, brake, precharge = self.run_at(65, -0.6)
     self.assertAlmostEqual(accel, -0.6)
     self.assertTrue(brake and precharge)
 
@@ -143,10 +151,10 @@ class TestMaverickCurveBraking(unittest.TestCase):
     accel, _, _, _ = self.ext.update(ACTIVE, cc_sp(None), cs(65), -0.6, INACTIVE, 0.0)
     self.assertEqual(accel, 0.0)
 
-  def test_fast_lead_curve_onset_is_1_m_s3(self):
+  def test_fast_lead_curve_onset_is_1_5_m_s3(self):
     lead = {"dRel": 60.0, "vRel": -1.0, "vLead": 24.0}  # BluePilot alone would ramp at 0.1 m/s^3
     accel, _, _, _ = self.run_at(55, -1.0, frames=10, lead=lead)
-    self.assertAlmostEqual(accel, -0.2)
+    self.assertAlmostEqual(accel, -0.3)
 
   def test_close_lead_still_skips_the_onset_limit(self):
     lead = {"dRel": 20.0, "vRel": -5.0, "vLead": 20.0}  # ttc 4 s: braking goes straight through, as in BluePilot
@@ -157,10 +165,10 @@ class TestMaverickCurveBraking(unittest.TestCase):
     accel, _, _, _ = self.run_at(65, -0.3, frames=100)
     self.assertAlmostEqual(accel, -0.3)
 
-  def test_release_after_curve_ramps_at_1_m_s3(self):
+  def test_release_after_curve_ramps_at_1_5_m_s3(self):
     self.run_at(65, -1.0, frames=60)
     accel, _, _, _ = self.run_at(65, -0.2, curve=False)  # curve ends, no lead: BluePilot would jump to 0
-    self.assertAlmostEqual(accel, -0.98)
+    self.assertAlmostEqual(accel, -0.97)
     accel, _, _, _ = self.run_at(65, -0.2, frames=50, curve=False)
     self.assertAlmostEqual(accel, 0.0)
     self.assertFalse(self.ext.mav_curve_release)

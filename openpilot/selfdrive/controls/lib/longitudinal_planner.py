@@ -45,13 +45,25 @@ def mav_curve_accel_min() -> float:
 def cruise_accel_min(source) -> float:
   """The cruise law's braking floor for this Smart Cruise Control plan source."""
   return mav_curve_accel_min() if source in MAV_CURVE_SOURCES else A_CRUISE_MIN
+
+
+# A curve speed may also change the accel faster than J_CRUISE (0.6-1.2 m/s^3 above 10 m/s), so that the later,
+# distance-aware camera onset (vision_controller.py) still reaches its floor in about a second. Curve sources only.
+MAV_CURVE_JERK = 1.5  # m/s^3
+
+
+def cruise_jerk_min(source) -> float | None:
+  """The lowest jerk limit the cruise law may use for this plan source; None keeps J_CRUISE alone."""
+  return MAV_CURVE_JERK if source in MAV_CURVE_SOURCES else None
 # End Maverick tune
 
 
-def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN, j_min=None):
   target_accel = smooth_value(v_cruise - v_ego, a_cruise_prev, tau=1.0, dt=dt)
   target_accel = np.clip(target_accel, a_min, ACCEL_MAX)
   j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
+  if j_min is not None:  # Maverick tune: curve sources only
+    j_cruise = max(j_cruise, j_min)
   target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
 
   return target_accel
@@ -141,7 +153,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     # Maverick tune (byu208): a curve speed from Smart Cruise Control may brake harder than a set-speed change
     self.a_cruise = get_cruise_accel(v_cruise, v_ego, self.a_cruise, prev_output_a_target, self.dt,
-                                     a_min=cruise_accel_min(self.source))
+                                     a_min=cruise_accel_min(self.source), j_min=cruise_jerk_min(self.source))
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)

@@ -30,7 +30,7 @@ SETTINGS: dict[str, tuple] = {
   "MavCurveLatAccel": (1.6, 1.2, 2.0),  # m/s^2: lower slows more for curves (vision and map)
   "MavVisionCurve": (True, None, None),  # slow for curves the camera sees (sunnypilot SCC-V), whatever its own toggle
   "MavMapCurve": (True, None, None),  # slow for curves on the offline map (sunnypilot SCC-M), whatever its own toggle
-  "MavCurveLeadTime": (2.5, 1.0, 5.0),  # s: be down to the map curve speed this long before the curve
+  "MavCurveLeadTime": (1.5, 1.0, 5.0),  # s: be down to the map curve speed this long before the curve (2.5 until 2026-12-15)
   "MavCurveBrake": (0.8, 0.5, 1.5),  # m/s^2: strongest curve slowdown (camera or map); the map plans its start with it; 1.5 = planner hard bound
   "MavMapNeedsCamera": (True, None, None),  # act on a map curve only while the camera also sees a curve ahead
   # turns

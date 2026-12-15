@@ -46,6 +46,40 @@ _LEAVING_ACC = 0.5  # Conformable acceleration to regain speed while leaving a t
 
 MAV_CURVE_LAT_ACCEL_DEFAULT = 1.6  # Maverick tune (byu208): m/s^2, Ford Q3 EPS tops out near 2.0
 
+# Maverick tune (byu208): when to brake for a curve the camera sees. Upstream targets the curve speed minus
+# a_target x 4 s as soon as the curve is anywhere in the model's ~10 s plan, so on routes 00000007/00000008
+# (2026-12-15) braking began 4-5 s before the curve and went 2-5 mph below the curve speed. Instead, while
+# approaching (entering), the target is the highest speed from which the truck can still slow to each plan point's
+# curve speed sqrt(MavCurveLatAccel / curvature) at MAV_PLAN_DECEL, after MAV_PLAN_LAG of plain driving (planner
+# lag and actuator delay). It equals the curve speed at the curve, never below it, and there is no 4 s term.
+# In the curve (turning, leaving) the speed is judged by the lateral accel actually felt, not the model's.
+MAV_PLAN_DECEL = 1.0  # m/s^2, deliberately below the -MavCurveBrake floor so the cruise law can catch up
+MAV_PLAN_LAG = 1.0  # s
+MAV_MIN_CURVATURE = 1e-5  # 1/m: straighter plan points never ask for a curve speed
+MAV_MIN_TURN_LAT_ACC = 0.1  # m/s^2: floor of the measured lateral accel in the in-curve target
+
+
+def mav_approach_speed(v_ego: float, lat_limit: float, x, yaw_rate, vel,
+                       decel: float = MAV_PLAN_DECEL, lag: float = MAV_PLAN_LAG) -> float:
+  """Highest speed now from which every point of the model plan (position.x, orientationRate.z, velocity.x) can
+  still be reached at its curve speed for lat_limit, braking at decel after lag seconds. inf if no point ahead is
+  faster than its curve speed allows."""
+  n = min(len(x), len(yaw_rate), len(vel))
+  if n == 0:
+    return float("inf")
+  x = np.asarray(x[:n], dtype=float)
+  curv = np.abs(np.asarray(yaw_rate[:n], dtype=float)) / np.maximum(np.asarray(vel[:n], dtype=float), 1.0)
+  ok = curv > MAV_MIN_CURVATURE
+  if not np.any(ok):
+    return float("inf")
+  v_curve = np.sqrt(lat_limit / curv[ok])
+  slow = v_curve < v_ego
+  if not np.any(slow):
+    return float("inf")
+  dist = np.maximum(0.0, x[ok][slow] - v_ego * lag)
+  return float(np.min(np.sqrt(v_curve[slow] ** 2 + 2.0 * decel * dist)))
+# End Maverick tune
+
 class SmartCruiseControlVision:
   v_target: float = 0
   a_target: float = 0.
@@ -64,6 +98,11 @@ class SmartCruiseControlVision:
     self.enabled = self.params.get_bool("SmartCruiseControlVision")
     self.v_cruise_setpoint = 0.
     self.a_lat_reg_max = _A_LAT_REG_MAX  # Maverick tune (byu208): MavCurveLatAccel on BluePilot, set in _update_params
+    # Maverick tune (byu208): distance-aware approach and measured in-curve speed (BluePilot only)
+    from openpilot.common.bluepilot import is_bluepilot
+    self.maverick = is_bluepilot()
+    self.v_approach = float("inf")
+    self.v_turn = 0.
 
     self.state = VisionState.disabled
     self.current_lat_acc = 0.
@@ -74,6 +113,10 @@ class SmartCruiseControlVision:
 
   def get_v_target_from_control(self) -> float:
     if self.is_active:
+      if self.maverick:  # Maverick tune (byu208)
+        if self.state == VisionState.entering:
+          return max(self.v_approach, MIN_V) if np.isfinite(self.v_approach) else V_CRUISE_UNSET
+        return max(self.v_turn, MIN_V) + self.a_target * _NO_OVERSHOOT_TIME_HORIZON
       return max(self.v_target, MIN_V) + self.a_target * _NO_OVERSHOOT_TIME_HORIZON
 
     return V_CRUISE_UNSET
@@ -113,6 +156,13 @@ class SmartCruiseControlVision:
 
       # Get the target velocity for the maximum curve
       self.v_target = (self.a_lat_reg_max / max_curve) ** 0.5  # Maverick tune: was _A_LAT_REG_MAX
+
+      # Maverick tune (byu208): approach speed from the plan's distances, in-curve speed from the measured accel
+      if self.maverick:
+        md = sm['modelV2']
+        self.v_approach = mav_approach_speed(v_ego, self.a_lat_reg_max, md.position.x, md.orientationRate.z,
+                                             md.velocity.x)
+        self.v_turn = v_ego * (self.a_lat_reg_max / max(self.current_lat_acc, MAV_MIN_TURN_LAT_ACC)) ** 0.5
 
   def _update_state_machine(self) -> tuple[bool, bool]:
     # ENABLED, ENTERING, TURNING, LEAVING, OVERRIDING

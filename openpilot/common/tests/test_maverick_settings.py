@@ -82,9 +82,9 @@ class TestMaverickSettings(unittest.TestCase):
     self.assertEqual(mav.get("MavLeftLaneOffset"), 0.0)
 
   def test_curve_ranges_allow_later_and_harder(self):
-    """2026-12-15: ranges widened for tuning, defaults unchanged."""
+    """2026-12-15: ranges widened for tuning; later that day the map lead time default 2.5 -> 1.5 s."""
     self.assertEqual(mav.SETTINGS["MavCurveBrake"], (0.8, 0.5, 1.5))  # 1.5 = the planner's hard bound
-    self.assertEqual(mav.SETTINGS["MavCurveLeadTime"], (2.5, 1.0, 5.0))
+    self.assertEqual(mav.SETTINGS["MavCurveLeadTime"], (1.5, 1.0, 5.0))
     self.assertEqual(mav.SETTINGS["MavCurveLatAccel"], (1.6, 1.2, 2.0))
 
   def test_curve_brake_menu_max_is_the_planner_bound(self):

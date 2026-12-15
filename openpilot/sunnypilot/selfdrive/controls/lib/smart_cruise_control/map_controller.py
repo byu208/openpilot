@@ -41,19 +41,27 @@ MAPD_TARGET_LAT_ACCEL = 2.0
 # below CAMERA_CURVE_OFF. From route 00000005 (2026-12-14): a phantom map curve on a straight freeway peaked at
 # 1.15 (during a lane change) and 0.80-1.11 before it, so 0.8 would have let 4 s of it through; the real curves
 # crossed 1.3 within 0.25 s of the map turning (freeway) or were already above 1.9 (surface streets).
-CAMERA_CURVE_ON = 1.3  # m/s^2, SCC-V's own entering threshold
+# Route 00000008 (2026-12-15): at that same phantom spot the camera touched 1.46-1.47 and the gate let a 10 mph
+# slowdown through on a bend that peaked at 0.94 m/s^2; the real freeway curve crossed 1.5 within 0.25 s (route 5)
+# and 0.75 s (route 8) of 1.3. So ON is 1.5; OFF stays 1.0.
+CAMERA_CURVE_ON = 1.5  # m/s^2 (1.3 until 2026-12-15)
 CAMERA_CURVE_OFF = 1.0  # m/s^2
+
+# The map's curve speeds stay at no more than this sideways accel whatever Curve Speed says: the map underestimated
+# the freeway curve on routes 5 and 8 by about 30% (2.42-2.46 m/s^2 at 53-58 mph; 2.0 at 48 mph, the map's 1.4 speed),
+# so a higher Curve Speed meant for camera curves must not raise freeway map targets.
+MAP_LAT_ACCEL_MAX = 1.4  # m/s^2
 
 
 def _maverick_map_settings() -> tuple[bool, float, float, float]:
   """(switch on, sideways limit m/s^2, lead time s, planned slowdown m/s^2, negative) from the Maverick settings."""
   from openpilot.common import maverick_settings as mav
   try:
-    lat = float(np.clip(mav.get("MavCurveLatAccel"), 1.0, MAPD_TARGET_LAT_ACCEL))
+    lat = float(np.clip(mav.get("MavCurveLatAccel"), 1.0, MAP_LAT_ACCEL_MAX))
     lead = float(mav.get("MavCurveLeadTime"))
     brake = -abs(float(mav.get("MavCurveBrake")))
   except Exception:
-    lat, lead, brake = (mav.SETTINGS["MavCurveLatAccel"][0], mav.SETTINGS["MavCurveLeadTime"][0],
+    lat, lead, brake = (min(mav.SETTINGS["MavCurveLatAccel"][0], MAP_LAT_ACCEL_MAX), mav.SETTINGS["MavCurveLeadTime"][0],
                         -mav.SETTINGS["MavCurveBrake"][0])
   return mav.on("MavMapCurve"), lat, lead, brake
 

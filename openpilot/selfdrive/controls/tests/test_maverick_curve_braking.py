@@ -86,6 +86,80 @@ class TestCurveBrakingFloor(SettingsFile):
     self.assertGreater(curve[int(1.0 / DT_MDL)], -1.0)
 
 
+def get_cruise_accel_335fef859(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=lp.A_CRUISE_MIN):
+  """The cruise law exactly as it was before the curve jerk (335fef859), for the bit-identity check."""
+  from openpilot.selfdrive.controls.lib.drive_helpers import smooth_value
+  from opendbc.car.interfaces import ACCEL_MAX
+  target_accel = smooth_value(v_cruise - v_ego, a_cruise_prev, tau=1.0, dt=dt)
+  target_accel = np.clip(target_accel, a_min, ACCEL_MAX)
+  j_cruise = np.interp(v_ego, lp.J_CRUISE_BP, lp.J_CRUISE_VALS)
+  return float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
+
+
+class TestCurveJerk(SettingsFile):
+  """2026-12-15: a curve speed may change the cruise accel at up to 1.5 m/s^3; everything else keeps J_CRUISE."""
+  def test_only_curve_sources_get_the_curve_jerk(self):
+    self.assertEqual(lp.MAV_CURVE_JERK, 1.5)
+    for source in SP.schema.enumerants.values():
+      with self.subTest(source=source):
+        expected = 1.5 if source in (SP.sccVision, SP.sccMap) else None
+        self.assertEqual(lp.cruise_jerk_min(source), expected)
+
+  def test_non_curve_cruise_law_bit_identical(self):
+    """Set-speed changes, the stock floor and any a_min: with j_min None (every non-curve source) the cruise law
+    returns exactly what 335fef859 returned, over a grid that covers speed-ups, slow-downs and both clip sides."""
+    n = 0
+    for v_cruise in (0.0, 5.0, 13.4, 21.0, 29.0, 40.0):
+      for v_ego in (0.0, 3.0, 9.9, 10.0, 17.0, 25.0, 29.0, 33.0, 45.0):
+        for a_prev in (-1.4, -0.5, -0.2, 0.0, 0.3, 1.5):
+          for a_tgt_prev in (-2.0, -0.5, 0.0, 0.8):
+            for a_min in (lp.A_CRUISE_MIN, -1.0, -1.5):
+              for dt in (DT_MDL, 0.01):
+                ref = get_cruise_accel_335fef859(v_cruise, v_ego, a_prev, a_tgt_prev, dt, a_min=a_min)
+                self.assertEqual(lp.get_cruise_accel(v_cruise, v_ego, a_prev, a_tgt_prev, dt, a_min=a_min), ref)
+                self.assertEqual(lp.get_cruise_accel(v_cruise, v_ego, a_prev, a_tgt_prev, dt, a_min=a_min, j_min=None), ref)
+                n += 1
+    self.assertEqual(n, 6 * 9 * 6 * 4 * 3 * 2)
+
+  def run_curve(self, j_min, v_ego=29.0, a_min=-1.5, seconds=3.0):
+    a, out = 0.0, []
+    for _ in range(int(seconds / DT_MDL)):
+      a = lp.get_cruise_accel(15.0, v_ego, a, a, DT_MDL, a_min=a_min, j_min=j_min)
+      out.append(a)
+    return out
+
+  def test_curve_jerk_faster_onset_same_floor(self):
+    stock = self.run_curve(None)
+    curve = self.run_curve(lp.MAV_CURVE_JERK)
+    steps = [b - a for a, b in zip(curve, curve[1:], strict=False)]
+    self.assertGreaterEqual(min(steps), -1.5 * DT_MDL - 1e-9)  # never faster than 1.5 m/s^3
+    self.assertAlmostEqual(min(steps), -1.5 * DT_MDL, places=6)  # and it does use it
+    self.assertAlmostEqual(min(curve), -1.5)  # the floor still holds, never beyond 1.5
+    t_curve = next(i for i, a in enumerate(curve) if a <= -1.0) * DT_MDL
+    t_stock = next(i for i, a in enumerate(stock) if a <= -1.0) * DT_MDL
+    self.assertLess(t_curve, 0.75)  # 1.0 m/s^2 in about 0.7 s at 1.5 m/s^3
+    self.assertGreater(t_stock, 1.2)  # J_CRUISE at 29 m/s is about 0.75 m/s^3
+
+  def test_curve_jerk_never_lowers_a_higher_j_cruise(self):
+    # below 10 m/s J_CRUISE is already 1.2-1.6: the curve jerk is a minimum, not a replacement
+    self.assertEqual(lp.get_cruise_accel(0.0, 2.0, 0.0, 0.0, DT_MDL, a_min=-1.5, j_min=1.5),
+                     lp.get_cruise_accel(0.0, 2.0, 0.0, 0.0, DT_MDL, a_min=-1.5))
+    self.assertAlmostEqual(lp.get_cruise_accel(0.0, 2.0, 0.0, 0.0, DT_MDL, a_min=-1.5, j_min=1.5),
+                           -float(np.interp(2.0, lp.J_CRUISE_BP, lp.J_CRUISE_VALS)) * DT_MDL)
+
+  def test_planned_curve_decel_never_beyond_1_5(self):
+    self.write(MavCurveBrake=9.0)
+    a_min = lp.cruise_accel_min(SP.sccVision)
+    self.assertAlmostEqual(a_min, -1.5)
+    self.assertAlmostEqual(min(self.run_curve(lp.MAV_CURVE_JERK, a_min=a_min, seconds=6.0)), -1.5)
+
+  def test_planner_passes_the_source_jerk(self):
+    import inspect
+    src = inspect.getsource(lp.LongitudinalPlanner.update)
+    self.assertIn("j_min=cruise_jerk_min(self.source)", src)
+    self.assertIn("a_min=cruise_accel_min(self.source)", src)
+
+
 def long_control():
   CP = car.CarParams.new_message()
   CP.longitudinalTuning.kiBP = [0.]

@@ -10,6 +10,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import map
 
 # a curve 280 m due north of the start, at 15 m/s from mapd's 2.0 m/s^2
 CURVE = [{"latitude": 280 / mc.R * mc.TO_DEGREES, "longitude": 0.0, "velocity": 15.0}]
+V_MAP = 15.0 * (mc.MAP_LAT_ACCEL_MAX / 2.0) ** 0.5  # the Maverick map speed there: capped at 1.4 m/s^2
 
 
 class Gps:
@@ -69,7 +70,27 @@ class TestMaverickMapCurve(unittest.TestCase):
     c = self._controller()
     c.v_ego = 25.0
     c.update_calculations({c.gps_location_service: Gps()})
-    self.assertAlmostEqual(c.v_target, 15.0, places=3)
+    self.assertAlmostEqual(c.v_target, V_MAP, places=3)
+
+  def test_map_sideways_accel_capped_at_1_4(self):
+    """2026-12-15: a higher Curve Speed (meant for camera curves) never raises map targets above 1.4 m/s^2."""
+    self.assertEqual(mc.MAP_LAT_ACCEL_MAX, 1.4)
+    for setting, used in ((2.0, 1.4), (1.6, 1.4), (1.4, 1.4), (1.2, 1.2)):
+      mav.put("MavCurveLatAccel", setting)
+      self.assertAlmostEqual(mc._maverick_map_settings()[1], used, msg=setting)
+      c = self._controller()
+      c.v_ego = 25.0
+      c.update_calculations({c.gps_location_service: Gps()})
+      self.assertAlmostEqual(c.v_target, 15.0 * (used / 2.0) ** 0.5, places=3, msg=setting)
+    with patch.object(mav, "get", side_effect=OSError):  # unreadable settings: defaults, still capped
+      on, lat, lead, brake = mc._maverick_map_settings()
+    self.assertAlmostEqual(lat, 1.4)
+    self.assertAlmostEqual(lead, 1.5)
+
+  def test_default_lead_time_is_1_5_s(self):
+    self.assertAlmostEqual(mav.get("MavCurveLeadTime"), 1.5)  # no file: the default
+    c = self._controller()
+    self.assertAlmostEqual(c.target_offset, 1.5)
 
 
 class TestMapNeedsCamera(unittest.TestCase):
@@ -97,25 +118,30 @@ class TestMapNeedsCamera(unittest.TestCase):
     self.assertTrue(c.camera_gated)
     self.assertFalse(c.is_active)
     self.assertEqual(c.state, mc.MapState.turning)  # the map still wants it, for the logs
-    self.assertAlmostEqual(self.step(c, 1.35), 15.0, places=3)  # camera confirms
+    self.assertEqual(self.step(c, 1.47), mc.V_CRUISE_UNSET)  # route 00000008's phantom peaked at 1.47
+    self.assertAlmostEqual(self.step(c, 1.5), V_MAP, places=3)  # camera confirms
     self.assertTrue(c.is_active)
     self.assertFalse(c.camera_gated)
+
+  def test_gate_thresholds(self):
+    self.assertEqual((mc.CAMERA_CURVE_ON, mc.CAMERA_CURVE_OFF), (1.5, 1.0))
 
   def test_hysteresis(self):
     mav.put("MavCurveLatAccel", 2.0)
     c = self._turning()
-    self.step(c, 1.3)
-    for pred in (1.2, 1.05, 1.0):  # stays on down to CAMERA_CURVE_OFF
-      self.assertAlmostEqual(self.step(c, pred), 15.0, places=3, msg=pred)
+    self.step(c, 1.5)
+    for pred in (1.45, 1.2, 1.05, 1.0):  # stays on down to CAMERA_CURVE_OFF
+      self.assertAlmostEqual(self.step(c, pred), V_MAP, places=3, msg=pred)
     self.assertEqual(self.step(c, 0.99), mc.V_CRUISE_UNSET)
-    self.assertEqual(self.step(c, 1.25), mc.V_CRUISE_UNSET)  # back on only at CAMERA_CURVE_ON
-    self.assertAlmostEqual(self.step(c, 1.3), 15.0, places=3)
+    self.assertEqual(self.step(c, 1.3), mc.V_CRUISE_UNSET)  # back on only at CAMERA_CURVE_ON
+    self.assertEqual(self.step(c, 1.49), mc.V_CRUISE_UNSET)
+    self.assertAlmostEqual(self.step(c, 1.5), V_MAP, places=3)
 
   def test_setting_off_is_map_alone(self):
     mav.put("MavCurveLatAccel", 2.0)
     mav.put("MavMapNeedsCamera", False)
     c = self._turning()
-    self.assertAlmostEqual(self.step(c, 0.0), 15.0, places=3)
+    self.assertAlmostEqual(self.step(c, 0.0), V_MAP, places=3)
     self.assertFalse(c.camera_gated)
 
   def test_stock_sunnypilot_is_not_gated(self):
