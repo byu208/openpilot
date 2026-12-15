@@ -73,6 +73,19 @@ class TestMaverickSettings(unittest.TestCase):
     mav.put("MavMapCurve", False)
     self.assertIs(mav.on("MavMapCurve"), False)
 
+  def test_curve_ranges_allow_later_and_harder(self):
+    """2026-12-15: ranges widened for tuning, defaults unchanged."""
+    self.assertEqual(mav.SETTINGS["MavCurveBrake"], (0.8, 0.5, 1.5))  # 1.5 = the planner's hard bound
+    self.assertEqual(mav.SETTINGS["MavCurveLeadTime"], (2.5, 1.0, 5.0))
+    self.assertEqual(mav.SETTINGS["MavCurveLatAccel"], (1.6, 1.2, 2.0))
+
+  def test_curve_brake_menu_max_is_the_planner_bound(self):
+    try:
+      from openpilot.selfdrive.controls.lib.longitudinal_planner import MAV_CURVE_DECEL_RANGE
+    except ImportError as e:  # the planner needs the messaging stack (device)
+      self.skipTest(f"planner not importable here: {e}")
+    self.assertEqual(MAV_CURVE_DECEL_RANGE[1], mav.SETTINGS["MavCurveBrake"][2])
+
   def test_on_never_raises_on_a_bad_file(self):
     mav.PATH.write_text("{not json")
     mav._cache_mtime = None

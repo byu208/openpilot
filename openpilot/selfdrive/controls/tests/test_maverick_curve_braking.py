@@ -48,8 +48,10 @@ class TestCurveBrakingFloor(SettingsFile):
 
   def test_default_and_menu_range(self):
     self.assertAlmostEqual(lp.mav_curve_accel_min(), -mav.SETTINGS["MavCurveBrake"][0])
-    self.write(MavCurveBrake=9.0)  # the settings file clamps to the menu's 1.2
-    self.assertAlmostEqual(lp.mav_curve_accel_min(), -1.2)
+    self.write(MavCurveBrake=9.0)  # the settings file clamps to the menu's 1.5 (since 2026-12-15; was 1.2)
+    self.assertAlmostEqual(lp.mav_curve_accel_min(), -1.5)
+    self.write(MavCurveBrake=1.4)
+    self.assertAlmostEqual(lp.mav_curve_accel_min(), -1.4)
     self.write(MavCurveBrake=0.1)
     self.assertAlmostEqual(lp.mav_curve_accel_min(), -0.5)
 
