@@ -1,0 +1,95 @@
+"""Maverick tune (byu208): controlsd_ext runs the left-lane shift on modelV2 frames and publishes it every frame."""
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from openpilot.common import maverick_settings as mav
+from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
+
+
+def _model(lane_change=0):
+  lines = [SimpleNamespace(y=[y] * 33) for y in (-2.8, -1.8, 1.8, 5.4)]
+  return SimpleNamespace(laneLines=lines, laneLineProbs=[0.1, 0.95, 0.95, 0.9],
+                         roadEdges=[SimpleNamespace(y=[-2.6] * 33), SimpleNamespace(y=[9.5] * 33)], roadEdgeStds=[0.3, 0.4],
+                         meta=SimpleNamespace(laneChangeState=SimpleNamespace(raw=lane_change)))
+
+
+class FakeSM:
+  def __init__(self, model=None, v=25.0, blinker=False, updated=True):
+    self.updated = {"modelV2": updated}
+    self.data = {"modelV2": model or _model(), "carState": SimpleNamespace(vEgo=v, leftBlinker=blinker, rightBlinker=False)}
+
+  def __getitem__(self, key):
+    return self.data[key]
+
+
+def _entries(ext, sm, own=b"0.0"):
+  return {e["key"]: e["value"] for e in ext.mav_left_lane_entries(sm, [{"key": "custom_path_offset_curv", "value": own}])}
+
+
+class TestLeftLanePublish(unittest.TestCase):
+  def setUp(self):
+    self._dir = tempfile.TemporaryDirectory()
+    self._old_path = mav.PATH
+    mav.PATH = Path(self._dir.name) / "maverick_tune.json"
+    mav._cache_mtime = None
+    self.ext = ControlsExt.__new__(ControlsExt)  # the method needs only its own state
+    self.ext.mav_lat_active = True
+
+  def tearDown(self):
+    mav.PATH = self._old_path
+    mav._cache_mtime = None
+    self._dir.cleanup()
+
+  def run_frames(self, n, **kw):
+    e = None
+    for _ in range(n):
+      e = _entries(self.ext, FakeSM(**{k: v for k, v in kw.items() if k != "own"}), own=kw.get("own", b"0.0"))
+    return e
+
+  def test_activates_and_publishes(self):
+    e = self.run_frames(39)
+    self.assertEqual(e["MavLeftLaneActive"], b"0")
+    e = self.run_frames(100)
+    self.assertEqual(e["MavLeftLaneActive"], b"1")
+    self.assertAlmostEqual(float(e["MavLeftLaneShift"]), 0.15)
+
+  def test_only_model_frames_advance_it(self):
+    self.run_frames(39)
+    e = self.run_frames(500, updated=False)  # controlsd's 100 Hz frames between model frames
+    self.assertEqual(e["MavLeftLaneActive"], b"0")
+    self.assertEqual(self.run_frames(1)["MavLeftLaneActive"], b"1")
+
+  def test_owner_offset_is_read_from_the_published_params(self):
+    e = self.run_frames(200, own=b"-0.3")
+    self.assertAlmostEqual(float(e["MavLeftLaneShift"]), 0.05)
+
+  def test_lateral_inactive_or_blinker(self):
+    self.ext.mav_lat_active = False
+    self.assertEqual(self.run_frames(200)["MavLeftLaneShift"], b"0.0000")
+    self.ext.mav_lat_active = True
+    self.assertEqual(self.run_frames(200, blinker=True)["MavLeftLaneShift"], b"0.0000")
+
+  def test_switch_off_publishes_zero(self):
+    self.run_frames(200)
+    mav.put("MavLeftLaneBias", False)
+    mav._cache_mtime = None
+    e = self.run_frames(1)
+    self.assertEqual((e["MavLeftLaneActive"], e["MavLeftLaneShift"]), (b"0", b"0.0000"))
+
+  def test_error_publishes_no_shift(self):
+    self.run_frames(200)
+    bad = FakeSM()
+    bad.data["carState"] = None  # .vEgo raises
+    e = _entries(self.ext, bad)
+    self.assertEqual((e["MavLeftLaneActive"], e["MavLeftLaneShift"]), (b"0", b"0.0000"))
+
+  def test_works_without_init(self):
+    ext = ControlsExt.__new__(ControlsExt)  # no mav_left_lane, no mav_lat_active: publishes, never active
+    e = {x["key"]: x["value"] for x in ext.mav_left_lane_entries(FakeSM(), [])}
+    self.assertEqual(e["MavLeftLaneShift"], b"0.0000")
+
+
+if __name__ == "__main__":
+  unittest.main()

@@ -17,6 +17,7 @@ from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import BlinkerPauseLateral
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
+from openpilot.selfdrive.controls.lib.maverick_left_lane import LeftLaneBias, model_frame  # Maverick tune (byu208)
 
 
 BP_PARAMS_REFRESH_PERIOD = 0.5  # seconds
@@ -37,6 +38,9 @@ class ControlsExt(ModelStateBase):
 
     self.sm_services_ext = ['radarState', 'selfdriveStateSP', 'longitudinalPlanSP']  # Maverick tune: + longitudinalPlanSP
     self.pm_services_ext = ['carControlSP']
+    # Maverick tune (byu208): left-lane shift for motorcycles; controlsd sets mav_lat_active each frame
+    self.mav_left_lane = LeftLaneBias()
+    self.mav_lat_active = False
 
   def initialize_lateral_control(self, lac, CI, dt):
     enforce_torque_control = self.params.get_bool("EnforceTorqueControl")
@@ -113,9 +117,34 @@ class ControlsExt(ModelStateBase):
     if self.CP_SP.lateralInputsRequired:
       self.fill_lateral_inputs(CC_SP.lateralInputs, sm)
       # Maverick tune (byu208): plus a per-frame flag, not cached, for BluePilot's highway braking hold
-      CC_SP.params = self.published_params() + [self.mav_curve_braking_entry(sm)]
+      published = self.published_params()
+      CC_SP.params = published + [self.mav_curve_braking_entry(sm)] + self.mav_left_lane_entries(sm, published)
 
     return CC_SP
+
+  def mav_left_lane_entries(self, sm: messaging.SubMaster, published: list[dict]) -> list[dict]:
+    """Maverick tune (byu208): run the left-lane shift once per modelV2 frame and publish its state every frame
+    (MavLeftLaneShift is what the Ford lateral applies). Any error publishes no shift."""
+    if getattr(self, "mav_left_lane", None) is None:
+      self.mav_left_lane = LeftLaneBias()
+    try:
+      if sm.updated['modelV2']:
+        from openpilot.common import maverick_settings as mav
+        own_offset = 0.0
+        for e in published:
+          if e["key"] == "custom_path_offset_curv":
+            own_offset = float(e["value"])
+            break
+        cs = sm['carState']
+        self.mav_left_lane.update(enabled=mav.on("MavLeftLaneBias"), setting=float(mav.get("MavLeftLaneOffset")),
+                                  own_offset=own_offset, frame=model_frame(sm['modelV2']),
+                                  lat_active=bool(getattr(self, "mav_lat_active", False)), v_ego=float(cs.vEgo),
+                                  blinker=bool(cs.leftBlinker or cs.rightBlinker))
+      return self.mav_left_lane.entries()
+    except Exception:
+      cloudlog.exception("Maverick left-lane shift failed; publishing none")
+      self.mav_left_lane.reset()
+      return self.mav_left_lane.entries()
 
   # Maverick tune (byu208)
   @staticmethod

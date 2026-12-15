@@ -37,6 +37,9 @@ SETTINGS: dict[str, tuple] = {
   "MavTurnAssist": (True, None, None),  # blinker held below LaneTurnValue asks the model to turn (sunnypilot lane turn)
   # camera calibration
   "MavFastCalib": (True, None, None),  # calibrationd: a saved calibration counts as 16 of 50 blocks at start (re-learns in 75 s), saved more often
+  # lane position
+  "MavLeftLaneBias": (True, None, None),  # leftmost lane of a multilane road: sit further left (room for motorcycles)
+  "MavLeftLaneOffset": (0.15, 0.0, 0.40),  # m: how far further left, before the clamp (maverick_left_lane.py)
 }
 
 

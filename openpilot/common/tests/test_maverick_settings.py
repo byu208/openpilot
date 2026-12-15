@@ -68,10 +68,17 @@ class TestMaverickSettings(unittest.TestCase):
       self.assertEqual(mav.SETTINGS[key][0], default, key)
 
   def test_curve_and_turn_switches_default_on(self):
-    for key in ("MavVisionCurve", "MavMapCurve", "MavTurnAssist", "MavMapNeedsCamera", "MavFastCalib"):
+    for key in ("MavVisionCurve", "MavMapCurve", "MavTurnAssist", "MavMapNeedsCamera", "MavFastCalib", "MavLeftLaneBias"):
       self.assertIs(mav.on(key), True, key)
     mav.put("MavMapCurve", False)
     self.assertIs(mav.on("MavMapCurve"), False)
+
+  def test_left_lane_offset_range_and_default(self):
+    self.assertEqual(mav.SETTINGS["MavLeftLaneOffset"], (0.15, 0.0, 0.40))
+    mav.put("MavLeftLaneOffset", 1.0)
+    self.assertAlmostEqual(mav.get("MavLeftLaneOffset"), 0.40)
+    mav.put("MavLeftLaneOffset", -0.2)
+    self.assertEqual(mav.get("MavLeftLaneOffset"), 0.0)
 
   def test_curve_ranges_allow_later_and_harder(self):
     """2026-12-15: ranges widened for tuning, defaults unchanged."""

@@ -36,6 +36,26 @@ CURV_SETTINGS = ("enable_human_turn_detection_curv", "lane_change_factor_high_cu
                  "enable_lane_full_mode_curv", "custom_profile_curv", "LC_PID_gain_UI_curv")
 
 
+# Maverick tune (byu208): Left Lane: Make Room For Motorcycles. In the leftmost lane of a multilane road the host
+# (openpilot controlsd_ext + selfdrive/controls/lib/maverick_left_lane.py) publishes MavLeftLaneShift, metres >= 0,
+# already debounced, ramped and clamped to the lane. It is subtracted from the In-Lane Offset in the lane-positioning
+# target (model y positive = right, so less is further left). Missing, unparsable or not finite: 0.0, which leaves
+# the target exactly as before. Clipped here too, so no published value can ask for more than the menu allows.
+MAV_LEFT_LANE_SHIFT_MAX = 0.40  # m
+
+
+def mav_left_lane_shift(params) -> float:
+  try:
+    raw = params.get("MavLeftLaneShift") if params is not None else None
+    v = float(raw) if raw is not None else 0.0
+  except (TypeError, ValueError, AttributeError):
+    return 0.0
+  if not np.isfinite(v):
+    return 0.0
+  return float(min(max(v, 0.0), MAV_LEFT_LANE_SHIFT_MAX))
+# End Maverick tune
+
+
 class PrimaryLateralControl(IntEnum):
   curvature = 0
   angle = 1
@@ -189,10 +209,16 @@ class LateralCurvExt:
     # Previous frame values
     self.path_offset_last = 0.0
 
+    # Maverick tune (byu208): left-lane shift from the host (m, >= 0), and the lane-positioning target before it is
+    # zeroed for the wire (for tests and review)
+    self.mav_left_lane_shift = 0.0
+    self.path_offset_target = 0.0
+
   def update_lateral_params(self, params):
     """Read lateral-related Params from the UI. Called each frame."""
     for key in CURV_SETTINGS:
       setattr(self, key, value(params, key))
+    self.mav_left_lane_shift = mav_left_lane_shift(params)  # Maverick tune (byu208)
 
     try:
       self.primary_lateral_control = PrimaryLateralControl(value(params, "FordPrefLateralControl"))
@@ -327,12 +353,15 @@ class LateralCurvExt:
           laneline_confidence = 0.0
 
         laneline_path_offset_scale = interp(laneline_confidence, self.min_laneline_confidence_bp, [0.0, 1.0])
+        # Maverick tune (byu208): minus the left-lane shift (0.0 unless the host publishes one)
         path_offset = ((path_offset_position * (1 - laneline_path_offset_scale)) +
-                       (path_offset_lanelines * laneline_path_offset_scale)) + self.custom_path_offset_curv
+                       (path_offset_lanelines * laneline_path_offset_scale)) + self.custom_path_offset_curv \
+          - self.mav_left_lane_shift
 
       # No path offset during lane changes
       if self.lane_change:
         path_offset = 0
+      self.path_offset_target = float(path_offset)  # Maverick tune (byu208)
 
       # PID-based path angle for lane centering
       path_offset_error = path_offset * (self.LC_PID_gain_UI_curv / 100)
