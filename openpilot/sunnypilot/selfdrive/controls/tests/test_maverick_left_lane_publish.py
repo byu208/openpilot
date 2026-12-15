@@ -53,7 +53,19 @@ class TestLeftLanePublish(unittest.TestCase):
     self.assertEqual(e["MavLeftLaneActive"], b"0")
     e = self.run_frames(100)
     self.assertEqual(e["MavLeftLaneActive"], b"1")
-    self.assertAlmostEqual(float(e["MavLeftLaneShift"]), 0.15)
+    self.assertAlmostEqual(float(e["MavLeftLaneShift"]), 0.25)
+    self.assertEqual(e["MavLeftLaneLowSpeed"], b"0")
+
+  def test_low_speed_switch_reaches_the_detector_and_the_car_code(self):
+    mav.put("MavLeftLaneLowSpeed", True)
+    mav._cache_mtime = None
+    e = self.run_frames(100, v=4.0)
+    self.assertEqual((e["MavLeftLaneActive"], e["MavLeftLaneLowSpeed"]), (b"1", b"1"))
+    e = self.run_frames(200, v=0.0)  # held through a stop
+    self.assertEqual(e["MavLeftLaneActive"], b"1")
+
+  def test_low_speed_off_needs_9_mps(self):
+    self.assertEqual(self.run_frames(200, v=4.0)["MavLeftLaneActive"], b"0")
 
   def test_only_model_frames_advance_it(self):
     self.run_frames(39)
@@ -62,8 +74,8 @@ class TestLeftLanePublish(unittest.TestCase):
     self.assertEqual(self.run_frames(1)["MavLeftLaneActive"], b"1")
 
   def test_owner_offset_is_read_from_the_published_params(self):
-    e = self.run_frames(200, own=b"-0.3")
-    self.assertAlmostEqual(float(e["MavLeftLaneShift"]), 0.05)
+    e = self.run_frames(200, own=b"-0.4")  # allowed 0.50 at 3.6 m
+    self.assertAlmostEqual(float(e["MavLeftLaneShift"]), 0.10)
 
   def test_lateral_inactive_or_blinker(self):
     self.ext.mav_lat_active = False

@@ -139,7 +139,8 @@ class ControlsExt(ModelStateBase):
         self.mav_left_lane.update(enabled=mav.on("MavLeftLaneBias"), setting=float(mav.get("MavLeftLaneOffset")),
                                   own_offset=own_offset, frame=model_frame(sm['modelV2']),
                                   lat_active=bool(getattr(self, "mav_lat_active", False)), v_ego=float(cs.vEgo),
-                                  blinker=bool(cs.leftBlinker or cs.rightBlinker))
+                                  blinker=bool(cs.leftBlinker or cs.rightBlinker),
+                                  low_speed=mav.on("MavLeftLaneLowSpeed"))
       return self.mav_left_lane.entries()
     except Exception:
       cloudlog.exception("Maverick left-lane shift failed; publishing none")

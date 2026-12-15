@@ -31,10 +31,13 @@ TWO_LANE_EDGE_AT_CENTRE = frame(ll0=-1.8 - 3.6, p0=0.8, re0_gap=0.3, ll3=1.8 + 2
 TWO_LANE_EDGE_BEYOND = frame(ll0=-1.8 - 3.6, p0=0.8, re0_gap=3.6 + 0.3, ll3=1.8 + 2.8, p3=0.7, re1=1.8 + 2.9)
 
 
-def run(bias, n, f=LEFTMOST, enabled=True, setting=0.15, own=0.0, lat=True, v=25.0, blinker=False):
+def run(bias, n, f=LEFTMOST, enabled=True, setting=0.15, own=0.0, lat=True, v=25.0, blinker=False, low=None):
   st = None
   for _ in range(n):
-    st = bias.update(enabled, setting, own, f, lat, v, blinker)
+    if low is None:
+      st = bias.update(enabled, setting, own, f, lat, v, blinker)
+    else:
+      st = bias.update(enabled, setting, own, f, lat, v, blinker, low_speed=low)
   return st
 
 
@@ -126,16 +129,21 @@ class TestTopology(unittest.TestCase):
 
 class TestClamp(unittest.TestCase):
   def test_lane_widths(self):
-    self.assertAlmostEqual(allowed_shift(3.6, 1.0), 0.35)
-    self.assertAlmostEqual(allowed_shift(3.2, 1.0), 0.15)
-    self.assertAlmostEqual(allowed_shift(3.0, 1.0), 0.05)
-    self.assertEqual(allowed_shift(2.9, 1.0), 0.0)
+    """0.30 m between the mirror (half-width 1.0 m) and the left line: shift <= w/2 - 1.30."""
+    self.assertEqual((ml.TRUCK_HALF_WIDTH, ml.LINE_CLEARANCE), (1.0, 0.30))
+    self.assertAlmostEqual(allowed_shift(3.6, 1.0), 0.50)
+    self.assertAlmostEqual(allowed_shift(3.2, 1.0), 0.30)
+    self.assertAlmostEqual(allowed_shift(3.1, 1.0), 0.25)
+    self.assertAlmostEqual(allowed_shift(3.0, 1.0), 0.20)
+    self.assertAlmostEqual(allowed_shift(2.8, 1.0), 0.10)
+    self.assertAlmostEqual(allowed_shift(2.6, 1.0), 0.0)
+    self.assertEqual(allowed_shift(2.58, 1.0), 0.0)
     self.assertEqual(allowed_shift(2.5, 1.0), 0.0)
 
   def test_no_shoulder_halves(self):
-    self.assertAlmostEqual(allowed_shift(3.6, 0.29), 0.175)
-    self.assertAlmostEqual(allowed_shift(3.6, 0.30), 0.35)
-    self.assertAlmostEqual(allowed_shift(3.6, -0.2), 0.175)
+    self.assertAlmostEqual(allowed_shift(3.6, 0.29), 0.25)
+    self.assertAlmostEqual(allowed_shift(3.6, 0.30), 0.50)
+    self.assertAlmostEqual(allowed_shift(3.1, -0.2), 0.125)
 
   def test_own_offset_counts_against_the_clamp(self):
     self.assertAlmostEqual(target_shift(0.15, 0.35, 0.0), 0.15)
@@ -232,24 +240,25 @@ class TestLeftLaneBias(unittest.TestCase):
 
   def test_clamp_applied_with_filtered_width(self):
     b = LeftLaneBias()
-    st = run(b, 200, f=frame(width=3.2), setting=0.40)
-    self.assertAlmostEqual(st.allowed, 0.15, places=6)
-    self.assertAlmostEqual(st.shift, 0.15, places=6)
+    st = run(b, 200, f=frame(width=3.1), setting=0.40)
+    self.assertAlmostEqual(st.allowed, 0.25, places=6)
+    self.assertAlmostEqual(st.shift, 0.25, places=6)
     st = run(b, 200, f=frame(width=3.6, re0_gap=0.1), setting=0.40)
-    self.assertAlmostEqual(st.allowed, 0.175, places=3)
-    st = run(b, 300, f=frame(width=2.9), setting=0.40)
+    self.assertAlmostEqual(st.allowed, 0.25, places=3)
+    st = run(b, 300, f=frame(width=2.5), setting=0.40)
     self.assertAlmostEqual(st.shift, 0.0, places=5)
 
   def test_one_noisy_width_frame_does_not_jump_the_target(self):
     b = LeftLaneBias()
     run(b, 200, f=frame(width=3.6), setting=0.40)
-    st = run(b, 1, f=frame(width=3.0), setting=0.40)
-    self.assertGreater(st.allowed, 0.3)
+    st = run(b, 1, f=frame(width=2.6), setting=0.40)
+    self.assertGreater(st.allowed, 0.45)
 
   def test_own_offset_in_the_loop(self):
     b = LeftLaneBias()
-    self.assertAlmostEqual(run(b, 200, own=-0.30).shift, 0.05)
-    self.assertEqual(run(b, 200, own=-0.40).shift, 0.0)
+    self.assertAlmostEqual(run(b, 200, own=-0.40, setting=0.25).shift, 0.10)  # allowed 0.50 at 3.6 m
+    self.assertEqual(run(b, 200, own=-0.55, setting=0.25).shift, 0.0)
+    self.assertAlmostEqual(run(b, 200, own=0.0, setting=0.25).shift, 0.25)
 
   def test_setting_off_is_exactly_nothing(self):
     b = LeftLaneBias()
@@ -281,8 +290,87 @@ class TestLeftLaneBias(unittest.TestCase):
     e = {x["key"]: x["value"] for x in b.entries()}
     self.assertEqual(e["MavLeftLaneActive"], b"1")
     self.assertAlmostEqual(float(e["MavLeftLaneShift"]), 0.15)
-    self.assertAlmostEqual(float(e["MavLeftLaneAllowed"]), 0.35, places=2)
+    self.assertAlmostEqual(float(e["MavLeftLaneAllowed"]), 0.50, places=2)
+    self.assertEqual(e["MavLeftLaneLowSpeed"], b"0")
     self.assertTrue(all(math.isfinite(float(x["value"])) for x in b.entries()))
+
+
+class TestLowSpeed(unittest.TestCase):
+  """MavLeftLaneLowSpeed: detection from walking pace, held through stops."""
+
+  def test_off_needs_9_mps(self):
+    b = LeftLaneBias()
+    self.assertFalse(run(b, 200, v=5.0, low=False).active)
+    self.assertFalse(run(b, 200, v=5.0).active)  # the default is off
+
+  def test_off_is_the_same_as_before(self):
+    """The low-speed argument off gives the same states, frame for frame, as a call without it."""
+    script = [dict(v=25.0)] * 60 + [dict(v=5.0)] * 30 + [dict(v=0.3, lat=False)] * 30 + [dict(v=25.0, blinker=True)] * 5 \
+      + [dict(v=25.0)] * 120 + [dict(v=25.0, f=MIDDLE)] * 30 + [dict(v=12.0)] * 80
+    a, b = LeftLaneBias(), LeftLaneBias()
+    for kw in script:
+      sa = run(a, 1, **kw)
+      sb = run(b, 1, low=False, **kw)
+      self.assertEqual((sa.active, sa.shift, sa.target, sa.allowed), (sb.active, sb.shift, sb.target, sb.allowed))
+
+  def test_on_enters_at_walking_pace(self):
+    b = LeftLaneBias()
+    self.assertFalse(run(b, 39, v=1.2, low=True).active)
+    st = run(b, 1, v=1.2, low=True)
+    self.assertTrue(st.active)
+    self.assertTrue(st.low_speed)
+    self.assertEqual({e["key"]: e["value"] for e in b.entries()}["MavLeftLaneLowSpeed"], b"1")
+    self.assertFalse(run(LeftLaneBias(), 200, v=0.8, low=True).active)  # never enters while stopped
+
+  def test_standstill_hold_keeps_state_and_shift(self):
+    b = LeftLaneBias()
+    run(b, 100, v=4.0, low=True, setting=0.25)
+    shift = b.state.shift
+    self.assertGreater(shift, 0.2)
+    # stopped: lateral off at standstill, cars hiding the lines (no usable frame)
+    for _ in range(int(ml.STANDSTILL_HOLD_S / ml.DT)):
+      st = run(b, 1, f=None, v=0.0, lat=False, low=True, setting=0.25)
+      self.assertTrue(st.active and st.held)
+      self.assertEqual(st.shift, shift)
+    st = run(b, 1, f=MIDDLE, v=3.0, low=True, setting=0.25)  # moving again: no re-entry, no re-ramp
+    self.assertTrue(st.active)
+    self.assertFalse(st.held)
+
+  def test_hold_times_out(self):
+    b = LeftLaneBias()
+    run(b, 100, v=4.0, low=True)
+    run(b, int(ml.STANDSTILL_HOLD_S / ml.DT), f=None, v=0.0, lat=False, low=True)
+    st = run(b, 1, f=None, v=0.0, lat=False, low=True)
+    self.assertFalse(st.active)
+    self.assertLess(st.shift, 0.15)  # ramping down from 0.15, no step
+    self.assertGreater(st.shift, 0.14)
+
+  def test_blinker_at_a_stop_drops(self):
+    b = LeftLaneBias()
+    run(b, 100, v=4.0, low=True)
+    self.assertFalse(run(b, 1, v=0.0, lat=False, blinker=True, low=True).active)
+    self.assertFalse(run(b, 200, v=0.0, lat=False, low=True).active)  # and does not come back while stopped
+
+  def test_longer_exit_below_9_mps(self):
+    b = LeftLaneBias()
+    run(b, 100, v=5.0, low=True)
+    self.assertTrue(run(b, int(ml.EXIT_S_LOW / ml.DT) - 1, f=MIDDLE, v=5.0, low=True).active)
+    self.assertFalse(run(b, 1, f=MIDDLE, v=5.0, low=True).active)
+    b = LeftLaneBias()
+    run(b, 100, v=20.0, low=True)
+    self.assertFalse(run(b, int(ml.EXIT_S / ml.DT), f=MIDDLE, v=20.0, low=True).active)
+
+  def test_lateral_off_while_moving_still_drops(self):
+    b = LeftLaneBias()
+    run(b, 100, v=4.0, low=True)
+    self.assertFalse(run(b, 1, v=4.0, lat=False, low=True).active)
+
+  def test_switch_off_resets_even_when_held(self):
+    b = LeftLaneBias()
+    run(b, 100, v=4.0, low=True)
+    run(b, 10, f=None, v=0.0, lat=False, low=True)
+    st = run(b, 1, enabled=False, low=True)
+    self.assertEqual((st.active, st.shift, st.low_speed), (False, 0.0, False))
 
 
 if __name__ == "__main__":

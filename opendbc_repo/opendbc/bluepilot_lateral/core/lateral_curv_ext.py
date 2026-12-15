@@ -27,6 +27,7 @@ from ...car.lateral import ISO_LATERAL_ACCEL, apply_std_steer_angle_limits
 from ...car.ford.values import CarControllerParams, FordFlags
 from .values_ext import BP_ANGLE_LIMITS, CURVATURE_MAX, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW
 from .values_ext import MODEL_T_IDXS
+from .maverick_low_speed import HEADING_LOOKAHEAD, LowSpeedShift, lane_centre  # Maverick tune (byu208)
 from ..params.manifest import default, value
 
 
@@ -53,6 +54,15 @@ def mav_left_lane_shift(params) -> float:
   if not np.isfinite(v):
     return 0.0
   return float(min(max(v, 0.0), MAV_LEFT_LANE_SHIFT_MAX))
+
+
+def mav_left_lane_low_speed(params) -> bool:
+  """MavLeftLaneLowSpeed as published by the host: on only for "1"/"true"; anything else, or no key, is off."""
+  try:
+    raw = params.get("MavLeftLaneLowSpeed") if params is not None else None
+  except AttributeError:
+    return False
+  return raw is not None and str(raw).strip().lower() in ("1", "true")
 # End Maverick tune
 
 
@@ -213,12 +223,16 @@ class LateralCurvExt:
     # zeroed for the wire (for tests and review)
     self.mav_left_lane_shift = 0.0
     self.path_offset_target = 0.0
+    self.mav_left_lane_low_speed = False
+    self.mav_low_speed = LowSpeedShift()
+    self.mav_low_speed_curvature = 0.0  # 1/m added to the requested curvature this frame
 
   def update_lateral_params(self, params):
     """Read lateral-related Params from the UI. Called each frame."""
     for key in CURV_SETTINGS:
       setattr(self, key, value(params, key))
     self.mav_left_lane_shift = mav_left_lane_shift(params)  # Maverick tune (byu208)
+    self.mav_left_lane_low_speed = mav_left_lane_low_speed(params)  # Maverick tune (byu208)
 
     try:
       self.primary_lateral_control = PrimaryLateralControl(value(params, "FordPrefLateralControl"))
@@ -301,6 +315,11 @@ class LateralCurvExt:
       # Steering reset logic
       if self.human_turn or (CS.out.vEgoRaw < 0.1):
         reset_steering = 1
+
+      # Maverick tune (byu208): left-lane shift below BluePilot's positioning range (maverick_low_speed.py)
+      self.mav_low_speed_curvature = self._mav_low_speed_correction(CS, reset_steering == 1)
+      if self.mav_low_speed_curvature != 0.0:  # off: not even a + 0.0, so every output stays bit-identical
+        requested_curvature += self.mav_low_speed_curvature
       if reset_steering == 1:
         requested_curvature = 0.0
 
@@ -419,6 +438,8 @@ class LateralCurvExt:
         ramp_type = 2  # Fast
 
     else:
+      self.mav_low_speed.reset()  # Maverick tune (byu208)
+      self.mav_low_speed_curvature = 0.0
       # Lateral control off — zero everything
       apply_curvature = 0.0
       path_offset = 0.0
@@ -445,6 +466,30 @@ class LateralCurvExt:
       precision_type=self.shared.precision_type,
       lateralUncertainty=lateralUncertainty,
     )
+
+  def _mav_low_speed_correction(self, CS, reset_steering: bool) -> float:
+    """Maverick tune (byu208): the low-speed left-lane correction (1/m), 0.0 unless MavLeftLaneLowSpeed is published
+    on and a shift is applied. Read only from the model's own lane lines; never raises."""
+    if not (self.mav_left_lane_low_speed and self.mav_left_lane_shift > 0.0) or self.inputs.model is None:
+      self.mav_low_speed.reset()
+      return 0.0
+    try:
+      m = self.inputs.model
+      left, right = m.laneLines[1], m.laneLines[2]
+      width = right.y[0] - left.y[0]
+      line_conf = min(m.laneLineProbs[1], m.laneLineProbs[2], interp(width, [3.75, 4.25], [0.81, 0.59]))
+      centre_0 = (left.y[0] + right.y[0]) / 2
+      centre_ahead = lane_centre(left.x, left.y, right.x, right.y, HEADING_LOOKAHEAD)
+      speed_factor = interp(CS.out.vEgoRaw, self.LC_PID_speed_bp, self.LC_PID_speed_v)
+      blinker = bool(getattr(CS.out, "leftBlinker", False) or getattr(CS.out, "rightBlinker", False))
+      enabled = bool(self.enable_lane_positioning_curv and self.enable_lane_full_mode_curv)
+      return self.mav_low_speed.update(enabled, self.mav_left_lane_shift, float(CS.out.vEgoRaw), bool(CS.out.steeringPressed),
+                                       blinker, bool(self.lane_change), reset_steering, float(line_conf), float(centre_0),
+                                       float(centre_ahead), float(self.custom_path_offset_curv - self.mav_left_lane_shift),
+                                       float(speed_factor))
+    except (IndexError, AttributeError, TypeError, ValueError):
+      self.mav_low_speed.reset()
+      return 0.0
 
   def _handle_post_lane_change_transition(self, path_angle, path_offset):
     """Smooth transition of control variables after lane change completes.

@@ -84,8 +84,9 @@ class TestMaverickTuneSection(unittest.TestCase):
 
   def test_rows_in_order(self):
     titles = self._titles()
-    self.assertEqual(len(titles), 18)
-    self.assertEqual(titles[-3:], ["Left Lane: Make Room For Motorcycles", "Left Lane: Shift Left By", "Reset Maverick Tune"])
+    self.assertEqual(len(titles), 19)
+    self.assertEqual(titles[-4:], ["Left Lane: Make Room For Motorcycles", "Left Lane: Shift Left By",
+                                   "Left Lane: Also In Slow Traffic", "Reset Maverick Tune"])
     self.assertEqual(titles[titles.index("Calibration: Re-learn Quickly After Remount") + 1],
                      "Left Lane: Make Room For Motorcycles")
 
@@ -102,12 +103,23 @@ class TestMaverickTuneSection(unittest.TestCase):
   def test_left_lane_stepper(self):
     a = self.section.left_lane_offset.action_item
     self.assertEqual((a.param, a.min_value, a.max_value, a.step, a.suffix), ("MavLeftLaneOffset", 0.0, 0.40, 0.05, " m"))
-    self.assertAlmostEqual(a._get_value(), 0.15)
+    self.assertAlmostEqual(a._get_value(), 0.25)
     a._set_value(0.2)
     self.assertAlmostEqual(mav.get("MavLeftLaneOffset"), 0.2)
     a._set_value(0.9)
     self.assertAlmostEqual(mav.get("MavLeftLaneOffset"), 0.40)
     self.assertTrue(a.enabled())
+
+  def test_low_speed_switch_default_off(self):
+    t = self.section.left_lane_low_speed_toggle.action_item
+    self.assertIs(t.state, False)
+    self.assertTrue(t.enabled())
+    t.callback(True)
+    self.assertIs(mav.get("MavLeftLaneLowSpeed"), True)
+    self.section.left_lane_toggle.action_item.callback(False)
+    self.assertFalse(t.enabled())  # greyed out with the main switch
+    self.section.refresh()
+    self.assertIs(t.state, True)
 
   def test_curve_rows_ranges(self):
     ranges = {a.param: (a.min_value, a.max_value, a.step) for a in

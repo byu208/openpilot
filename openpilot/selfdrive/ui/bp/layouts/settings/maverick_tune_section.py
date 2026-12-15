@@ -153,17 +153,28 @@ class MaverickTuneSection:
       lambda: tr("Left Lane: Make Room For Motorcycles"),
       lambda: tr("In the leftmost lane of a road with two or more lanes your way (a wall, median or oncoming lane on the "
                  "left, a lane on the right), sit a little further left so motorcycles have room to pass on the right. "
-                 "Needs both lane lines, steering engaged and 20 mph or more; it waits 2 seconds before moving and "
-                 "pauses for the blinker and lane changes. Narrow lanes get less or none."),
+                 "Needs both lane lines and steering engaged, and 20 mph or more unless Slow Traffic below is on; it "
+                 "waits 2 seconds before moving and pauses for the blinker and lane changes. Narrow lanes get less or "
+                 "none."),
       initial_state=left_lane_on(),
       callback=lambda state: _put_bool("MavLeftLaneBias", state),
     )
     self.left_lane_offset = _stepper(
       lambda: tr("Left Lane: Shift Left By"),
       lambda: tr("How much further left to sit in the leftmost lane (metres), on top of the In-Lane Offset. It is "
-                 "always limited so the truck keeps about 0.45 m from the left line (less in narrow lanes, half next to "
-                 "a wall). Default 0.15."),
+                 "always limited so the mirror stays about 0.30 m from the left line (less in narrow lanes, half next "
+                 "to a wall). Default 0.25."),
       "MavLeftLaneOffset", 0.05, suffix=" m", enabled=left_lane_on)
+    self.left_lane_low_speed_toggle = toggle_item(
+      lambda: tr("Left Lane: Also In Slow Traffic"),
+      lambda: tr("Also move over below 20 mph and in stop-and-go traffic, where motorcycles pass most, with a gentle "
+                 "steering nudge (it takes about 100 feet of driving to move over). Keeps the position through stops "
+                 "for up to a minute. Stops at once when you steer, signal or change lanes, or the lane lines are "
+                 "unclear. New: off until tested on a drive."),
+      initial_state=bool(mav.get("MavLeftLaneLowSpeed")),
+      callback=lambda state: _put_bool("MavLeftLaneLowSpeed", state),
+      enabled=left_lane_on,
+    )
 
     self.reset_btn = button_item(
       lambda: tr("Reset Maverick Tune"),
@@ -177,7 +188,8 @@ class MaverickTuneSection:
             self.resume_toggle, self.resume_speed, self.resume_gap,
             self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.map_needs_camera_toggle,
             self.curve_lead, self.curve_brake,
-            self.turn_assist_toggle, self.fast_calib_toggle, self.left_lane_toggle, self.left_lane_offset, self.reset_btn]
+            self.turn_assist_toggle, self.fast_calib_toggle, self.left_lane_toggle, self.left_lane_offset,
+            self.left_lane_low_speed_toggle, self.reset_btn]
 
   def refresh(self) -> None:
     self.launch_toggle.action_item.set_state(bool(mav.get("MavLaunchGovernor")))
@@ -188,6 +200,7 @@ class MaverickTuneSection:
     self.turn_assist_toggle.action_item.set_state(bool(mav.get("MavTurnAssist")))
     self.fast_calib_toggle.action_item.set_state(bool(mav.get("MavFastCalib")))
     self.left_lane_toggle.action_item.set_state(bool(mav.get("MavLeftLaneBias")))
+    self.left_lane_low_speed_toggle.action_item.set_state(bool(mav.get("MavLeftLaneLowSpeed")))
 
   def _reset(self) -> None:
     try:

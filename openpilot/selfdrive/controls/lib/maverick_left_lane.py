@@ -16,6 +16,13 @@ stack. Lines and edges are read at the nearest model point (x index 0), as the l
 THRESHOLDS ARE PROVISIONAL (2026-12-15): the saved qlogs carry no modelV2 (no outer lane lines, no road edges), so
 they were set from the model's geometry and sunnypilot's road-edge detector (relc.py), not fitted to logged drives.
 Fit them from rlogs with the left-lane rlog analysis script before this is promoted to the device branch.
+
+Low speed (MavLeftLaneLowSpeed, default off until measured on a drive): BluePilot's lane positioning does nothing below
+9 m/s, where motorcycles split lanes most (slow and stop-and-go traffic). With the switch on, detection runs down to
+V_MIN_LOW, the state and the applied shift are held through stops (lane lines hidden by cars, lateral control off at
+standstill) for up to STANDSTILL_HOLD_S, the exit debounce is longer below 9 m/s, and the car code adds a small,
+bounded curvature correction toward the shifted target that fades out as BluePilot's own loop fades in
+(bluepilot_lateral/core/maverick_low_speed.py). Off: exactly the behaviour without it.
 """
 import math
 from dataclasses import dataclass
@@ -41,6 +48,10 @@ RIGHT_EDGE_MULTI_MIN = 5.0  # m beyond our right line: one lane (~3.6) plus more
 
 # --- when it applies ---
 V_MIN = 9.0  # m/s: lane positioning does nothing below 9 m/s (LC_PID_speed_bp), full above 15
+V_MIN_LOW = 1.0  # m/s (about walking pace): with MavLeftLaneLowSpeed on, detection runs from here up
+V_HOLD = 1.0  # m/s: with MavLeftLaneLowSpeed on, below this an active state and its shift are held as they are
+STANDSTILL_HOLD_S = 60.0  # s a held state survives below V_HOLD (a long red light or a jam), then it drops
+EXIT_S_LOW = 3.0  # s: exit debounce below 9 m/s with MavLeftLaneLowSpeed on (cars hide the lines in dense traffic)
 HOLDOFF_S = 3.0  # s after a blinker or a lane change before the condition may count again
 ENTER_S = 2.0  # s the condition must hold before the shift starts
 EXIT_S = 1.0  # s the condition must fail before the shift goes away
@@ -49,7 +60,7 @@ DT = 0.05  # s, one modelV2 frame
 
 # --- clamp ---
 TRUCK_HALF_WIDTH = 1.0  # m, mirrors included
-LINE_CLEARANCE = 0.45  # m kept between the truck's left side and our left lane line
+LINE_CLEARANCE = 0.30  # m kept between the mirror and our left lane line (owner's decision 2026-12-15; was 0.45)
 NO_SHOULDER_GAP = 0.3  # m: a left edge closer than this beyond our left line (wall, barrier) halves the allowed shift
 FILTER_TAU = 1.0  # s, low-pass on lane width and edge gap for the clamp, so lane-line noise does not reach the target
 SHIFT_MAX = 0.40  # m, the menu's upper end; the car code clips to it too
@@ -153,6 +164,8 @@ class LeftLaneState:
   shift: float = 0.0  # m applied, >= 0, published
   target: float = 0.0
   allowed: float = 0.0
+  low_speed: bool = False  # MavLeftLaneLowSpeed, passed to the car code
+  held: bool = False  # held through a stop (low speed only)
 
 
 class LeftLaneBias:
@@ -165,6 +178,7 @@ class LeftLaneBias:
     self.holdoff = 0.0  # s left after a blinker or lane change
     self.width_f: float | None = None
     self.gap_f: float | None = None
+    self.hold_time = 0.0  # s held below V_HOLD
 
   def reset(self) -> None:
     """Back to inactive with no shift at once: used when the feature is switched off."""
@@ -176,17 +190,34 @@ class LeftLaneBias:
     self.gap_f = topo.left_gap if self.gap_f is None else self.gap_f + alpha * (topo.left_gap - self.gap_f)
 
   def update(self, enabled: bool, setting: float, own_offset: float, frame: ModelFrame | None, lat_active: bool,
-             v_ego: float, blinker: bool) -> LeftLaneState:
+             v_ego: float, blinker: bool, low_speed: bool = False) -> LeftLaneState:
     if not enabled:
       self.reset()
       return self.state
+    self.state.low_speed = bool(low_speed)
 
     lane_change = frame is not None and frame.lane_change
     if blinker or lane_change:
       self.holdoff = HOLDOFF_S
     else:
       self.holdoff = max(0.0, self.holdoff - DT)
-    excluded = (not lat_active) or v_ego < V_MIN or self.holdoff > 0.0
+
+    # low speed: hold an active state and its shift through a stop; no entry while stopped
+    self.state.held = False
+    if low_speed and v_ego < V_HOLD and self.holdoff == 0.0:
+      if self.state.active:
+        self.hold_time += DT
+        if self.hold_time <= STANDSTILL_HOLD_S + 1e-9:
+          self.state.held = True
+          return self.state
+      self.state.active = False
+      self.true_time = self.false_time = 0.0
+      return self._ramp()
+    self.hold_time = 0.0
+
+    v_min = V_MIN_LOW if low_speed else V_MIN
+    excluded = (not lat_active) or v_ego < v_min or self.holdoff > 0.0
+    exit_s = EXIT_S_LOW if (low_speed and v_ego < V_MIN) else EXIT_S
 
     topo = lane_topology(frame) if frame is not None else None
     if topo is not None and topo.own_ok:
@@ -204,7 +235,7 @@ class LeftLaneBias:
       self.true_time = 0.0
       if self.state.active:
         self.false_time += DT
-        if self.false_time >= EXIT_S - 1e-9:
+        if self.false_time >= exit_s - 1e-9:
           self.state.active = False
           self.false_time = 0.0
 
@@ -213,7 +244,11 @@ class LeftLaneBias:
     else:
       self.state.allowed = 0.0
     self.state.target = target_shift(setting, self.state.allowed, own_offset) if self.state.active else 0.0
+    return self._ramp()
 
+  def _ramp(self) -> LeftLaneState:
+    if not self.state.active:
+      self.state.target = 0.0
     step = RAMP_RATE * DT
     shift = self.state.shift
     shift = min(shift + step, self.state.target) if self.state.target > shift else max(shift - step, self.state.target)
@@ -225,4 +260,5 @@ class LeftLaneBias:
     s = self.state
     return [{"key": "MavLeftLaneShift", "value": f"{s.shift:.4f}".encode()},
             {"key": "MavLeftLaneActive", "value": b"1" if s.active else b"0"},
-            {"key": "MavLeftLaneAllowed", "value": f"{s.allowed:.3f}".encode()}]
+            {"key": "MavLeftLaneAllowed", "value": f"{s.allowed:.3f}".encode()},
+            {"key": "MavLeftLaneLowSpeed", "value": b"1" if s.low_speed else b"0"}]

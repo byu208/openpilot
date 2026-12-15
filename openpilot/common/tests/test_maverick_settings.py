@@ -74,7 +74,8 @@ class TestMaverickSettings(unittest.TestCase):
     self.assertIs(mav.on("MavMapCurve"), False)
 
   def test_left_lane_offset_range_and_default(self):
-    self.assertEqual(mav.SETTINGS["MavLeftLaneOffset"], (0.15, 0.0, 0.40))
+    self.assertEqual(mav.SETTINGS["MavLeftLaneOffset"], (0.25, 0.0, 0.40))
+    self.assertIs(mav.on("MavLeftLaneLowSpeed"), False)  # off until verified on a drive
     mav.put("MavLeftLaneOffset", 1.0)
     self.assertAlmostEqual(mav.get("MavLeftLaneOffset"), 0.40)
     mav.put("MavLeftLaneOffset", -0.2)
