@@ -41,6 +41,8 @@ SETTINGS: dict[str, tuple] = {
   "MavLeftLaneBias": (True, None, None),  # leftmost lane of a multilane road: sit further left (room for motorcycles)
   "MavLeftLaneOffset": (0.25, 0.0, 0.40),  # m: how far further left, before the clamp (maverick_left_lane.py)
   "MavLeftLaneLowSpeed": (False, None, None),  # also below 20 mph and through stops (car code curvature correction); off until verified
+  # lane changes
+  "MavLaneChangeCancel": (True, None, None),  # modeld desire_helper: steering against a started lane change for 0.25 s cancels it
 }
 
 

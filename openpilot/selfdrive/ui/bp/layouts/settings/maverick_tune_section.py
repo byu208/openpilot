@@ -139,6 +139,15 @@ class MaverickTuneSection:
       initial_state=bool(mav.get("MavTurnAssist")),
       callback=lambda state: _put_bool("MavTurnAssist", state),
     )
+    self.lane_change_cancel_toggle = toggle_item(
+      lambda: tr("Cancel a lane change when I steer back"),
+      lambda: tr("In the first two and a half seconds of a lane change, steering firmly the other way for a quarter of a "
+                 "second stops it, and openpilot stays in your lane. Lighter or later steering (settling into the new "
+                 "lane) does not. To change lanes again, switch the blinker off and on. Switching the blinker off alone "
+                 "does not stop a lane change. Off: the lane change runs until it finishes."),
+      initial_state=bool(mav.get("MavLaneChangeCancel")),
+      callback=lambda state: _put_bool("MavLaneChangeCancel", state),
+    )
     self.fast_calib_toggle = toggle_item(
       lambda: tr("Calibration: Re-learn Quickly After Remount"),
       lambda: tr("If the device sits a little differently after it goes back on its mount, learn the new angle "
@@ -188,7 +197,7 @@ class MaverickTuneSection:
             self.resume_toggle, self.resume_speed, self.resume_gap,
             self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.map_needs_camera_toggle,
             self.curve_lead, self.curve_brake,
-            self.turn_assist_toggle, self.fast_calib_toggle, self.left_lane_toggle, self.left_lane_offset,
+            self.turn_assist_toggle, self.lane_change_cancel_toggle, self.fast_calib_toggle, self.left_lane_toggle, self.left_lane_offset,
             self.left_lane_low_speed_toggle, self.reset_btn]
 
   def refresh(self) -> None:
@@ -198,6 +207,7 @@ class MaverickTuneSection:
     self.map_curve_toggle.action_item.set_state(bool(mav.get("MavMapCurve")))
     self.map_needs_camera_toggle.action_item.set_state(bool(mav.get("MavMapNeedsCamera")))
     self.turn_assist_toggle.action_item.set_state(bool(mav.get("MavTurnAssist")))
+    self.lane_change_cancel_toggle.action_item.set_state(bool(mav.get("MavLaneChangeCancel")))
     self.fast_calib_toggle.action_item.set_state(bool(mav.get("MavFastCalib")))
     self.left_lane_toggle.action_item.set_state(bool(mav.get("MavLeftLaneBias")))
     self.left_lane_low_speed_toggle.action_item.set_state(bool(mav.get("MavLeftLaneLowSpeed")))

@@ -84,11 +84,23 @@ class TestMaverickTuneSection(unittest.TestCase):
 
   def test_rows_in_order(self):
     titles = self._titles()
-    self.assertEqual(len(titles), 19)
+    self.assertEqual(len(titles), 20)
     self.assertEqual(titles[-4:], ["Left Lane: Make Room For Motorcycles", "Left Lane: Shift Left By",
                                    "Left Lane: Also In Slow Traffic", "Reset Maverick Tune"])
     self.assertEqual(titles[titles.index("Calibration: Re-learn Quickly After Remount") + 1],
                      "Left Lane: Make Room For Motorcycles")
+    self.assertEqual(titles[titles.index("Blinker Turn Assist") + 1:titles.index("Blinker Turn Assist") + 3],
+                     ["Cancel a lane change when I steer back", "Calibration: Re-learn Quickly After Remount"])
+
+  def test_lane_change_cancel_switch_default_on_and_saves(self):
+    toggle = self.section.lane_change_cancel_toggle.action_item
+    self.assertIs(toggle.state, True)
+    toggle.callback(False)
+    self.assertIs(mav.get("MavLaneChangeCancel"), False)
+    self.section.refresh()
+    self.assertIs(toggle.state, False)
+    toggle.callback(True)
+    self.assertIs(mav.on("MavLaneChangeCancel"), True)
 
   def test_left_lane_switch_default_on_and_saves(self):
     toggle = self.section.left_lane_toggle.action_item
