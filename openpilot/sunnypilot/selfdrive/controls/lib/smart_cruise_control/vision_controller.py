@@ -54,10 +54,16 @@ MAV_CURVE_LAT_ACCEL_DEFAULT = 1.6  # Maverick tune (byu208): m/s^2, Ford Q3 EPS 
 # curve speed sqrt(MavCurveLatAccel / curvature) at MAV_PLAN_DECEL, after MAV_PLAN_LAG of plain driving (planner
 # lag and actuator delay). It equals the curve speed at the curve, never below it, and there is no 4 s term.
 # In the curve (turning, leaving) the speed is judged by the lateral accel actually felt, not the model's.
-MAV_PLAN_DECEL = 1.0  # m/s^2, deliberately below the -MavCurveBrake floor so the cruise law can catch up
+MAV_PLAN_DECEL = 0.7  # m/s^2, below the -MavCurveBrake floor so the cruise law can catch up (1.0 until 2026-12-16)
 MAV_PLAN_LAG = 1.0  # s
 MAV_MIN_CURVATURE = 1e-5  # 1/m: straighter plan points never ask for a curve speed
 MAV_MIN_TURN_LAT_ACC = 0.1  # m/s^2: floor of the measured lateral accel in the in-curve target
+# In the curve (2026-12-16, drive b: the truck kept braking for 2.9 s after a freeway apex because the in-curve target
+# v*sqrt(MavCurveLatAccel/measured) - 4 s of a_target asked for 1.4 m/s^2 after it took the apex at 1.8): hold the speed
+# reached at the end of the approach (the entering -> turning transition) and slow further only while the measured
+# lateral accel is above MAV_HOLD_LAT_ACC, toward the speed that gives MAV_HOLD_LAT_ACC; leave at MAV_LEAVING_ACC.
+MAV_HOLD_LAT_ACC = 1.8  # m/s^2
+MAV_LEAVING_ACC = 0.8  # m/s^2 (sunnypilot's _LEAVING_ACC is 0.5)
 
 
 def _float_array(seq) -> np.ndarray:
@@ -113,6 +119,9 @@ class SmartCruiseControlVision:
     self.mav_failed = False  # set when the guarded Maverick approach raised and was switched off
     self.v_approach = float("inf")
     self.v_turn = 0.
+    self.mav_hold = self.maverick  # the in-curve hold; False after a fault (back to the v_turn target)
+    self.mav_v_hold = None  # m/s, the speed held through the curve; None outside turning / leaving
+    self.mav_max_pred_curvature = 0.  # 1/m, the sharpest curvature in the model plan (for the map gate)
 
     self.state = VisionState.disabled
     self.current_lat_acc = 0.
@@ -126,10 +135,38 @@ class SmartCruiseControlVision:
       if self.maverick:  # Maverick tune (byu208)
         if self.state == VisionState.entering:
           return max(self.v_approach, MIN_V) if np.isfinite(self.v_approach) else V_CRUISE_UNSET
+        if self.mav_hold:
+          try:
+            return self._mav_in_curve_target()
+          except Exception:
+            self._mav_hold_fault()
         return max(self.v_turn, MIN_V) + self.a_target * _NO_OVERSHOOT_TIME_HORIZON
       return max(self.v_target, MIN_V) + self.a_target * _NO_OVERSHOOT_TIME_HORIZON
 
     return V_CRUISE_UNSET
+
+  # Maverick tune (byu208): the in-curve hold (turning, leaving)
+  def _mav_update_hold(self) -> None:
+    """After the state machine: the hold speed is the speed at the first turning frame (the end of the approach, or
+    the current speed if turning came some other way); cleared outside turning / leaving."""
+    if self.state in (VisionState.turning, VisionState.leaving):
+      if self.mav_v_hold is None:
+        self.mav_v_hold = float(self.v_ego)
+    else:
+      self.mav_v_hold = None
+
+  def _mav_in_curve_target(self) -> float:
+    v_hold = self.mav_v_hold if self.mav_v_hold is not None else float(self.v_ego)
+    if self.state == VisionState.leaving:
+      return max(float(self.v_ego), MIN_V) + MAV_LEAVING_ACC * _NO_OVERSHOOT_TIME_HORIZON
+    if self.current_lat_acc > MAV_HOLD_LAT_ACC:  # only above 1.8: toward the speed that gives 1.8
+      return max(float(self.v_ego) * (MAV_HOLD_LAT_ACC / self.current_lat_acc) ** 0.5, MIN_V)
+    return max(v_hold, MIN_V)
+
+  def _mav_hold_fault(self) -> None:
+    cloudlog.exception("Maverick in-curve hold failed; using the measured-accel curve target from now on")
+    self.mav_hold = False
+    self.mav_v_hold = None
 
   def _update_params(self) -> None:
     if self.frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
@@ -176,11 +213,15 @@ class SmartCruiseControlVision:
           self.v_approach = mav_approach_speed(v_ego, self.a_lat_reg_max, md.position.x, md.orientationRate.z,
                                                md.velocity.x)
           self.v_turn = v_ego * (self.a_lat_reg_max / max(self.current_lat_acc, MAV_MIN_TURN_LAT_ACC)) ** 0.5
+          yaw, vel = _float_array(md.orientationRate.z), _float_array(md.velocity.x)
+          n = min(len(yaw), len(vel))
+          self.mav_max_pred_curvature = float(np.max(np.abs(yaw[:n]) / np.maximum(vel[:n], 1.0))) if n else 0.
         except Exception:
           cloudlog.exception("Maverick camera-curve approach failed; using sunnypilot's own SCC-V target from now on")
           self.maverick = False
           self.mav_failed = True
           self.v_approach = float("inf")
+          self.mav_max_pred_curvature = float("nan")  # the map gate then uses the predicted lateral accel
 
   def _update_state_machine(self) -> tuple[bool, bool]:
     # ENABLED, ENTERING, TURNING, LEAVING, OVERRIDING
@@ -260,7 +301,7 @@ class SmartCruiseControlVision:
     # LEAVING
     elif self.state == VisionState.leaving:
       # When leaving, we provide a comfortable acceleration to regain speed.
-      a_target = _LEAVING_ACC
+      a_target = MAV_LEAVING_ACC if (self.maverick and self.mav_hold) else _LEAVING_ACC  # Maverick tune
     else:
       raise NotImplementedError(f"SCC-V state not supported: {self.state}")
 
@@ -278,6 +319,11 @@ class SmartCruiseControlVision:
     self._update_calculations(sm)
 
     self.is_enabled, self.is_active = self._update_state_machine()
+    if self.maverick and self.mav_hold:  # Maverick tune
+      try:
+        self._mav_update_hold()
+      except Exception:
+        self._mav_hold_fault()
     self.a_target = self._update_solution()
 
     self.output_v_target = self.get_v_target_from_control()

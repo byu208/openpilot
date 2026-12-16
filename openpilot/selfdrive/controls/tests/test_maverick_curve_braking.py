@@ -86,6 +86,44 @@ class TestCurveBrakingFloor(SettingsFile):
     self.assertGreater(curve[int(1.0 / DT_MDL)], -1.0)
 
 
+class TestMapRampThroughTheCruiseLaw(SettingsFile):
+  """2026-12-16 (R3): the map curve target is a ramp planned at 0.6 m/s^2. Fed through the cruise law, with the curve
+  floor and jerk unchanged, the truck slows at about the ramp's rate, never past -MavCurveBrake, and reaches the curve
+  speed before the point."""
+  def drive(self, brake):
+    from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import map_controller as mc
+    self.write(MavCurveBrake=brake)
+    a_min = lp.cruise_accel_min(SP.sccMap)
+    v, s, a, tv, d_point, lead = 29.0, 0.0, 0.0, 20.0, 600.0, 1.5
+    peak, v_at = 0.0, None
+    while s < d_point:
+      target = min(29.0, mc.map_ramp_speed(v, tv, d_point - s, lead))
+      a = lp.get_cruise_accel(target, v, a, a, DT_MDL, a_min=a_min, j_min=lp.cruise_jerk_min(SP.sccMap))
+      peak = min(peak, a)
+      v = max(0.0, v + a * DT_MDL)
+      s += v * DT_MDL
+      if v_at is None and d_point - s <= tv * lead:
+        v_at = v
+    return peak, v_at, v
+
+  def test_gentle_and_on_time(self):
+    try:
+      peak, v_lead, v_point = self.drive(1.0)
+    except ImportError as e:  # the map controller needs the messaging stack (device)
+      self.skipTest(f"map controller not importable here: {e}")
+    self.assertGreater(peak, -0.9)  # about the 0.6 plan plus the cruise law's catch-up, far from -1.0
+    self.assertLess(peak, -0.5)
+    self.assertLess(v_lead, 20.0 + 0.5)  # at the curve speed by lead time before the point
+    self.assertLess(v_point, 20.0 + 0.3)
+
+  def test_floor_still_bounds_it(self):
+    try:
+      peak, _, _ = self.drive(0.5)
+    except ImportError as e:
+      self.skipTest(f"map controller not importable here: {e}")
+    self.assertGreaterEqual(peak, -0.5 - 1e-9)
+
+
 def get_cruise_accel_335fef859(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=lp.A_CRUISE_MIN):
   """The cruise law exactly as it was before the curve jerk (335fef859), for the bit-identity check."""
   from openpilot.selfdrive.controls.lib.drive_helpers import smooth_value

@@ -67,7 +67,9 @@ class Settings(unittest.TestCase):
 class TestApproachSpeed(unittest.TestCase):
   """mav_approach_speed: the pure distance rule."""
   def test_constants(self):
-    self.assertEqual((vc.MAV_PLAN_DECEL, vc.MAV_PLAN_LAG), (1.0, 1.0))
+    self.assertEqual((vc.MAV_PLAN_DECEL, vc.MAV_PLAN_LAG), (0.7, 1.0))  # 2026-12-16: 1.0 -> 0.7, earlier and gentler
+    self.assertEqual((vc.MAV_HOLD_LAT_ACC, vc.MAV_LEAVING_ACC), (1.8, 0.8))
+    self.assertEqual(vc._LEAVING_ACC, 0.5)  # sunnypilot's own, kept for the upstream path
     self.assertEqual(vc._ENTERING_PRED_LAT_ACC_TH, 1.3)  # kept
     self.assertEqual((vc._ENTERING_SMOOTH_DECEL_BP, vc._ENTERING_SMOOTH_DECEL_V), ([1.3, 3.], [-0.2, -1.]))  # kept
 
@@ -80,15 +82,16 @@ class TestApproachSpeed(unittest.TestCase):
     self.assertEqual(vc.mav_approach_speed(25.0, 1.4, [], [], []), math.inf)
 
   def test_onset_distance(self):
-    # 25 m/s to a 15 m/s curve at 1.0 m/s^2 after 1.0 s: brake from 25 + (625 - 225) / 2 = 225 m before it
+    # 25 m/s to a 15 m/s curve at 0.7 m/s^2 after 1.0 s: brake from 25 + (625 - 225) / 1.4 = 310.7 m before it
+    # (225 m at the 1.0 used until 2026-12-16)
     v, v_c = 25.0, 15.0
     k = 1.4 / v_c ** 2
     x_on = v * vc.MAV_PLAN_LAG + (v ** 2 - v_c ** 2) / (2 * vc.MAV_PLAN_DECEL)
-    self.assertAlmostEqual(x_on, 225.0)
-    for x, brakes in ((235.0, False), (226.0, False), (224.0, True), (150.0, True)):
+    self.assertAlmostEqual(x_on, 25.0 + 400.0 / 1.4)
+    for x, brakes in ((320.0, False), (311.5, False), (309.0, True), (226.0, True), (150.0, True)):
       got = vc.mav_approach_speed(v, 1.4, [x], [k * v], [v])
       self.assertEqual(got < v, brakes, msg=x)
-      self.assertAlmostEqual(got, math.sqrt(v_c ** 2 + 2 * (x - v)), msg=x)
+      self.assertAlmostEqual(got, math.sqrt(v_c ** 2 + 2 * 0.7 * (x - v)), msg=x)
 
   def test_at_the_curve_target_is_the_curve_speed_never_below(self):
     v, v_c = 25.0, 15.0
@@ -103,7 +106,8 @@ class TestApproachSpeed(unittest.TestCase):
     near_gentle = (1.4 / 20.0 ** 2, 60.0)  # 20 m/s curve 60 m ahead
     far_sharp = (1.4 / 10.0 ** 2, 150.0)  # 10 m/s curve 150 m ahead
     got = vc.mav_approach_speed(v, 1.4, [near_gentle[1], far_sharp[1]], [near_gentle[0] * v, far_sharp[0] * v], [v, v])
-    self.assertAlmostEqual(got, min(math.sqrt(400 + 2 * 35), math.sqrt(100 + 2 * 125)))
+    a = vc.MAV_PLAN_DECEL  # after 1 s of lag (25 m)
+    self.assertAlmostEqual(got, min(math.sqrt(400 + 2 * a * 35), math.sqrt(100 + 2 * a * 125)))
 
   def test_curvature_from_yaw_rate_and_plan_speed(self):
     # the plan slows to 12 m/s at the curve: curvature = yaw rate / plan speed, not / v_ego
@@ -116,17 +120,18 @@ class TestApproachSpeed(unittest.TestCase):
 class TestController(Settings):
   def test_far_curve_no_braking_even_while_entering(self):
     c = self.controller()
-    k = 2.8 / 25.0 ** 2  # a curve that predicts 2.8 m/s^2 at our 25 m/s: upstream enters and brakes at once
-    model = plan(25.0, 230.0, 1e9, k)
+    k = 2.0 / 25.0 ** 2  # a curve that predicts 2.0 m/s^2 at our 25 m/s: upstream enters and brakes at once
+    model = plan(25.0, 200.0, 1e9, k)
     out = self.drive(c, model)
     self.assertEqual(c.state, VisionState.entering)
-    self.assertGreater(out, 25.0)  # 230 m out (onset 225 m): nothing to brake for yet, only no speeding up past it
+    self.assertGreater(out, 25.0)  # 200 m out (onset 159 m): nothing to brake for yet, only no speeding up past it
     self.assertEqual(self.drive(c, plan(25.0, 400.0, 1e9, k)), V_CRUISE_UNSET)  # beyond the plan: no target at all
 
     up = self.controller(maverick=False)
     up_out = self.drive(up, model)
     self.assertEqual(up.state, VisionState.entering)
-    self.assertLess(up_out, 25.0 * math.sqrt(1.4 / 2.8))  # upstream: below the curve speed, 230 m early
+    self.assertLess(up_out, 25.0 - 1.0)  # upstream: braking toward the curve speed already, 200 m early
+    self.assertLess(up_out, out)
 
   def test_near_curve_brakes_to_no_less_than_curve_speed(self):
     c = self.controller()
@@ -152,27 +157,96 @@ class TestController(Settings):
     self.assertLess(outs[160.0], 25.0)
     self.assertLess(outs[80.0], outs[160.0])  # closer: lower target
 
-  def test_in_curve_uses_measured_lateral_accel(self):
-    v = 20.0
-    k_meas = 1.8 / v ** 2  # turning needs 1.6 measured
-    c = self.controller()
+  def into_turn(self, c, v=20.0, lat=1.7):
+    """disabled -> enabled -> entering -> turning at v, measured lateral accel lat (turning needs 1.6)."""
     model = plan(v, 0.0, 1e9, 3.0 / v ** 2)  # the model over-predicts (3.0)
-    self.drive(c, model, v=v, curvature=k_meas, frames=4)
+    self.drive(c, model, v=v, curvature=lat / v ** 2, frames=4)
     self.assertEqual(c.state, VisionState.turning)
-    a_t = float(np.interp(1.8, vc._TURNING_ACC_BP, vc._TURNING_ACC_V))
-    self.assertAlmostEqual(c.output_v_target, v * math.sqrt(1.4 / 1.8) + a_t * vc._NO_OVERSHOOT_TIME_HORIZON, places=4)
-    # upstream would judge by the 3.0 prediction: lower
-    self.assertGreater(c.output_v_target, v * math.sqrt(1.4 / 3.0) + a_t * vc._NO_OVERSHOOT_TIME_HORIZON)
+    return model
 
-  def test_leaving_also_measured(self):
+  def test_in_curve_holds_the_approach_speed(self):
+    """2026-12-16 (drive b E2): no more braking after the apex just because 1.4 is exceeded: the speed at the end of
+    the approach is held unless the measured lateral accel is above 1.8."""
+    c = self.controller()
+    model = self.into_turn(c, v=20.0)
+    self.assertAlmostEqual(c.mav_v_hold, 20.0)
+    self.assertAlmostEqual(c.output_v_target, 20.0)
+    out = self.drive(c, model, v=19.0, curvature=1.79 / 19.0 ** 2, frames=2)  # slower (lead, e2e), up to 1.8: hold
+    self.assertAlmostEqual(out, 20.0)
+    a_t = float(np.interp(1.79, vc._TURNING_ACC_BP, vc._TURNING_ACC_V))
+    self.assertGreater(out, 19.0 * math.sqrt(1.4 / 1.79) + a_t * vc._NO_OVERSHOOT_TIME_HORIZON)  # the old target
+
+  def test_above_1_8_slows_toward_the_1_8_speed(self):
+    c = self.controller()
+    model = self.into_turn(c, v=20.0)
+    out = self.drive(c, model, v=20.0, curvature=2.2 / 20.0 ** 2, frames=1)
+    self.assertEqual(c.state, VisionState.turning)
+    self.assertAlmostEqual(out, 20.0 * math.sqrt(1.8 / 2.2), places=4)  # no 4 s a_target term
+
+  def test_leaving_regains_at_0_8(self):
     v = 20.0
     c = self.controller()
+    model = self.into_turn(c, v=v)
+    out = self.drive(c, model, v=v, curvature=1.2 / v ** 2, frames=1)
+    self.assertEqual(c.state, VisionState.leaving)
+    self.assertAlmostEqual(out, v + 0.8 * vc._NO_OVERSHOOT_TIME_HORIZON, places=4)
+    self.assertAlmostEqual(c.output_a_target, 0.8)
+    self.drive(c, model, v=v, curvature=0.5 / v ** 2, frames=1)  # curve over: the hold is cleared
+    self.assertEqual(c.state, VisionState.enabled)
+    self.assertIsNone(c.mav_v_hold)
+
+  def test_back_into_the_curve_keeps_the_first_hold(self):
+    c = self.controller()
+    model = self.into_turn(c, v=20.0)
+    self.drive(c, model, v=21.0, curvature=1.2 / 21.0 ** 2, frames=1)  # leaving, sped up a little
+    out = self.drive(c, model, v=21.0, curvature=1.7 / 21.0 ** 2, frames=1)  # turning again
+    self.assertEqual(c.state, VisionState.turning)
+    self.assertAlmostEqual(out, 20.0)
+
+  def test_turning_without_a_hold_speed_uses_the_current_speed(self):
+    c = self.controller()
+    c.state, c.v_ego, c.current_lat_acc, c.mav_v_hold = VisionState.turning, 17.0, 1.7, None
+    self.assertAlmostEqual(c._mav_in_curve_target(), 17.0)
+    c._mav_update_hold()
+    self.assertAlmostEqual(c.mav_v_hold, 17.0)
+
+  def test_override_clears_the_hold(self):
+    c = self.controller()
+    model = self.into_turn(c, v=20.0)
+    with patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
+      c.update(sm(model, 1.7 / 16.0 ** 2), True, True, 16.0, 0.0, 30.0)  # driver on the gas
+    self.assertEqual(c.state, VisionState.overriding)
+    self.assertIsNone(c.mav_v_hold)
+
+  def test_hold_fault_falls_back_and_logs_once(self):
+    c = self.controller()
+    model = self.into_turn(c, v=20.0)
+    with patch.object(vc.SmartCruiseControlVision, "_mav_in_curve_target", side_effect=ValueError("boom")), \
+         patch.object(vc.cloudlog, "exception") as log:
+      out = self.drive(c, model, v=20.0, curvature=1.7 / 20.0 ** 2, frames=3)
+    self.assertEqual(log.call_count, 1)
+    self.assertFalse(c.mav_hold)
+    self.assertTrue(c.maverick)  # the approach stays on
+    a_t = float(np.interp(1.7, vc._TURNING_ACC_BP, vc._TURNING_ACC_V))
+    self.assertAlmostEqual(out, 20.0 * math.sqrt(1.4 / 1.7) + a_t * vc._NO_OVERSHOOT_TIME_HORIZON, places=4)
+    out = self.drive(c, model, v=20.0, curvature=1.2 / 20.0 ** 2, frames=1)  # leaving: back to 0.5
+    self.assertAlmostEqual(out, 20.0 * math.sqrt(1.4 / 1.2) + vc._LEAVING_ACC * vc._NO_OVERSHOOT_TIME_HORIZON, places=4)
+
+  def test_upstream_leaving_is_unchanged(self):
+    v = 20.0
+    c = self.controller(maverick=False)
     model = plan(v, 0.0, 1e9, 3.0 / v ** 2)
-    self.drive(c, model, v=v, curvature=1.8 / v ** 2, frames=4)
+    self.drive(c, model, v=v, curvature=1.7 / v ** 2, frames=4)
     self.drive(c, model, v=v, curvature=1.2 / v ** 2, frames=1)
     self.assertEqual(c.state, VisionState.leaving)
-    self.assertAlmostEqual(c.output_v_target, v * math.sqrt(1.4 / 1.2) + vc._LEAVING_ACC * vc._NO_OVERSHOOT_TIME_HORIZON,
-                           places=4)
+    self.assertAlmostEqual(c.output_a_target, vc._LEAVING_ACC)
+
+  def test_sharpest_plan_curvature_for_the_map_gate(self):
+    c = self.controller()
+    self.drive(c, plan(25.0, 100.0, 1e9, 0.004), frames=1)
+    self.assertAlmostEqual(c.mav_max_pred_curvature, 0.004, places=6)
+    self.drive(c, plan(25.0), frames=1)
+    self.assertEqual(c.mav_max_pred_curvature, 0.0)
 
   def test_min_v_floor(self):
     c = self.controller()
@@ -263,6 +337,16 @@ class TestLiveMessageTypes(Settings):
         self.assertAlmostEqual(a.output_v_target, b.output_v_target, places=3)
     self.assertFalse(a.mav_failed)
     self.assertTrue(a.maverick)
+    self.assertTrue(a.mav_hold)
+
+  def test_plan_curvature_from_capnp(self):
+    p = plan(25.0, 100.0, 1e9, 0.004)
+    a, b = self.controller(), self.controller()
+    with patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
+      a.update(capnp_sm(p), True, False, 25.0, 0.0, 30.0)
+      b.update(sm(p), True, False, 25.0, 0.0, 30.0)
+    self.assertAlmostEqual(a.mav_max_pred_curvature, b.mav_max_pred_curvature, places=6)
+    self.assertGreater(a.mav_max_pred_curvature, 0.0039)
 
   def test_error_in_maverick_approach_falls_back_and_logs_once(self):
     # guard: an exception in the Maverick addition switches it off (sunnypilot's own target) instead of killing plannerd

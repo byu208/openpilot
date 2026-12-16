@@ -94,8 +94,9 @@ class MaverickTuneSection:
 
     self.curve_accel = _stepper(
       lambda: tr("Curve Speed"),
-      lambda: tr("Sideways acceleration allowed in curves, for both the camera and the map (map curves never above "
-                 "1.4). Lower slows down more for curves; 2.0 is stock. Default 1.6."),
+      lambda: tr("Sideways acceleration allowed in curves the camera sees. Map curves use this plus 0.2, at most 1.8. "
+                 "In a curve the truck keeps the speed it slowed to unless it feels more than 1.8. Lower slows down "
+                 "more for curves; 2.0 is stock. Default 1.6."),
       "MavCurveLatAccel", 0.1)
     self.vision_curve_toggle = toggle_item(
       lambda: tr("Slow For Curves Seen Ahead"),
@@ -113,13 +114,14 @@ class MaverickTuneSection:
     )
     self.curve_lead = _stepper(
       lambda: tr("Map Curve: Slow Down Early"),
-      lambda: tr("Be down to the curve speed this many seconds before a map curve. Higher slows down sooner. Default 1.5."),
+      lambda: tr("Be down to the curve speed this many seconds before a map curve; the slowdown before it is gentle "
+                 "and starts early. Higher slows down sooner. Default 1.5."),
       "MavCurveLeadTime", 0.5, suffix=" s", enabled=map_on)
     self.map_needs_camera_toggle = toggle_item(
       lambda: tr("Map Curves: Wait For The Camera"),
-      lambda: tr("Slow for a map curve only once the camera also sees a curve ahead. This stops slowdowns for curves "
-                 "the truck is not on (a nearby ramp or a map error); for a real curve the map slowdown starts "
-                 "up to about a second later. Off: the map alone decides."),
+      lambda: tr("Slow for a map curve only once the camera also sees a curve ahead nearly as sharp as the map's. This "
+                 "stops slowdowns for curves the truck is not on (a nearby ramp or a map error); for a real curve the "
+                 "map slowdown can start a little later. Off: the map alone decides."),
       initial_state=bool(mav.get("MavMapNeedsCamera")),
       callback=lambda state: _put_bool("MavMapNeedsCamera", state),
       enabled=map_on,
@@ -128,8 +130,8 @@ class MaverickTuneSection:
       return bool(mav.get("MavMapCurve")) or bool(mav.get("MavVisionCurve"))
     self.curve_brake = _stepper(
       lambda: tr("Curve Slowdown Strength"),
-      lambda: tr("Strongest braking for a curve, camera or map (m/s per second; set-speed changes stay at 0.5). The map "
-                 "also plans when to start slowing with it: lower is gentler and starts sooner. Default 0.8."),
+      lambda: tr("Strongest braking for a curve, camera or map (m/s per second; set-speed changes stay at 0.5). "
+                 "Default 0.8."),
       "MavCurveBrake", 0.1, enabled=curves_on)
     self.turn_assist_toggle = toggle_item(
       lambda: tr("Blinker Turn Assist"),

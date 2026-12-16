@@ -88,6 +88,18 @@ class TestMaverickSettings(unittest.TestCase):
     self.assertEqual(mav.SETTINGS["MavCurveLeadTime"], (1.5, 1.0, 5.0))
     self.assertEqual(mav.SETTINGS["MavCurveLatAccel"], (1.6, 1.2, 2.0))
 
+  def test_map_curve_speed_follows_the_setting_plus_0_2(self):
+    """2026-12-16: over the whole Curve Speed range the map uses the setting + 0.2, never above 1.8."""
+    try:
+      from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.map_controller import map_lat_accel
+    except ImportError as e:  # the map controller needs the messaging stack (device)
+      self.skipTest(f"map controller not importable here: {e}")
+    default, lo, hi = mav.SETTINGS["MavCurveLatAccel"]
+    self.assertAlmostEqual(map_lat_accel(default), 1.8)
+    for step in range(int(round((hi - lo) / 0.1)) + 1):
+      s = lo + 0.1 * step
+      self.assertAlmostEqual(map_lat_accel(s), min(s + 0.2, 1.8), msg=s)
+
   def test_curve_brake_menu_max_is_the_planner_bound(self):
     try:
       from openpilot.selfdrive.controls.lib.longitudinal_planner import MAV_CURVE_DECEL_RANGE

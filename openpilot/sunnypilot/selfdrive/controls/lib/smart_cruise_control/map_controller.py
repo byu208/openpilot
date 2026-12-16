@@ -9,6 +9,7 @@ from openpilot.cereal import custom
 from openpilot.common.gps import get_gps_location_service
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.navd.helpers import Coordinate
@@ -47,21 +48,49 @@ MAPD_TARGET_LAT_ACCEL = 2.0
 CAMERA_CURVE_ON = 1.5  # m/s^2 (1.3 until 2026-12-15)
 CAMERA_CURVE_OFF = 1.0  # m/s^2
 
-# The map's curve speeds stay at no more than this sideways accel whatever Curve Speed says: the map underestimated
-# the freeway curve on routes 5 and 8 by about 30% (2.42-2.46 m/s^2 at 53-58 mph; 2.0 at 48 mph, the map's 1.4 speed),
-# so a higher Curve Speed meant for camera curves must not raise freeway map targets.
-MAP_LAT_ACCEL_MAX = 1.4  # m/s^2
+# The map's curve speeds use Curve Speed + MAP_LAT_ACCEL_MARGIN, at most MAP_LAT_ACCEL_MAX. Until 2026-12-16 they were
+# capped at 1.4 m/s^2 because the map underestimated the freeway curve on routes 5 and 8 by about 30%; on drive b
+# (2026-12-16) that cap held the real freeway curve (296 m radius) to 47.8 mph, 9 mph under its limit, while the truck
+# took its apex at 1.8-1.96 m/s^2 without trouble. 1.4 + 0.2 = 1.6 for the owner's setting.
+MAP_LAT_ACCEL_MARGIN = 0.2  # m/s^2
+MAP_LAT_ACCEL_MAX = 1.8  # m/s^2 (1.4 until 2026-12-16)
+# The map target is approached by a distance-aware ramp, like the camera approach (vision_controller.py): the highest
+# speed now from which the truck, braking at MAP_RAMP_DECEL after MAP_RAMP_LAG s, reaches the curve speed
+# MavCurveLeadTime s (at the curve speed) before the curve point. Earlier and gentler than the old step to the curve
+# speed planned at MavCurveBrake; the cruise law still brakes at most -MavCurveBrake.
+MAP_RAMP_DECEL = 0.6  # m/s^2
+MAP_RAMP_LAG = 1.0  # s
+# MavMapNeedsCamera, 2026-12-16: the map acts only while the camera's sharpest predicted curvature ahead is at least
+# MAP_GATE_ON x the map curve's curvature, until it falls below MAP_GATE_OFF x (replaces the p97 1.5 / 1.0 gate).
+# Fitted on routes 5, 8 and b (one phantom site driven 3 times, peaks 0.58-0.60; one real freeway curve driven 3
+# times, 0.23-0.89 at map onset rising to 0.95-1.48; surface curves 1.4-1.7 at onset): 0.65 opens the real curve
+# 0.6 s before entry on route 5 (0.71 would open it after entry). The camera's curvature flickers frame to frame, so
+# OFF is well below ON: with OFF = ON the gate re-closed 5 times inside the real curves; at 0.50 never.
+MAP_GATE_ON = 0.65
+MAP_GATE_OFF = 0.50
+
+
+def map_lat_accel(setting: float) -> float:
+  """The map's sideways limit for a Curve Speed setting: setting + 0.2, at most 1.8 (and at least 1.0)."""
+  return float(np.clip(float(setting) + MAP_LAT_ACCEL_MARGIN, 1.0, MAP_LAT_ACCEL_MAX))
+
+
+def map_ramp_speed(v_ego: float, tv: float, dist: float, lead: float) -> float:
+  """Highest speed now from which the truck reaches tv lead seconds (at tv) before a curve point dist metres ahead,
+  braking at MAP_RAMP_DECEL after MAP_RAMP_LAG s."""
+  room = max(0.0, dist - tv * lead - v_ego * MAP_RAMP_LAG)
+  return float((tv * tv + 2.0 * MAP_RAMP_DECEL * room) ** 0.5)
 
 
 def _maverick_map_settings() -> tuple[bool, float, float, float]:
   """(switch on, sideways limit m/s^2, lead time s, planned slowdown m/s^2, negative) from the Maverick settings."""
   from openpilot.common import maverick_settings as mav
   try:
-    lat = float(np.clip(mav.get("MavCurveLatAccel"), 1.0, MAP_LAT_ACCEL_MAX))
+    lat = map_lat_accel(mav.get("MavCurveLatAccel"))
     lead = float(mav.get("MavCurveLeadTime"))
     brake = -abs(float(mav.get("MavCurveBrake")))
   except Exception:
-    lat, lead, brake = (min(mav.SETTINGS["MavCurveLatAccel"][0], MAP_LAT_ACCEL_MAX), mav.SETTINGS["MavCurveLeadTime"][0],
+    lat, lead, brake = (map_lat_accel(mav.SETTINGS["MavCurveLatAccel"][0]), mav.SETTINGS["MavCurveLeadTime"][0],
                         -mav.SETTINGS["MavCurveBrake"][0])
   return mav.on("MavMapCurve"), lat, lead, brake
 
@@ -143,6 +172,11 @@ class SmartCruiseControlMap:
     self.needs_camera = False
     self.camera_sees_curve = False
     self.camera_gated = False  # the map wants to slow but the camera sees no curve
+    self.mav_ramp = self.maverick  # the distance-aware ramp; False after a fault (back to the step to the curve speed)
+    self.mav_agree_gate = self.maverick  # the curvature agreement gate; False after a fault (back to the p97 gate)
+    self.mav_curve_v = 0.0  # m/s, the curve speed of the curve point the ramp aims at (0: none)
+    self.mav_curve_k = 0.0  # 1/m, that curve's curvature (sideways limit / curve speed^2)
+    self.mav_gate_ratio = float("nan")  # camera's sharpest predicted curvature / the map curve's
     self._read_maverick()
     # End Maverick tune
 
@@ -152,10 +186,24 @@ class SmartCruiseControlMap:
       from openpilot.common import maverick_settings as mav
       self.needs_camera = mav.on("MavMapNeedsCamera")
 
-  def apply_camera_gate(self, predicted_lat_accel: float) -> None:
-    """Maverick tune (MavMapNeedsCamera): after update(), drop the map's curve speed while the camera (the SCC-V
-    predicted lateral accel, m/s^2) sees no curve. Hysteresis CAMERA_CURVE_ON / CAMERA_CURVE_OFF."""
-    if not self.long_enabled or predicted_lat_accel != predicted_lat_accel:  # disengaged or NaN
+  def apply_camera_gate(self, predicted_lat_accel: float, predicted_curvature: float | None = None) -> None:
+    """Maverick tune (MavMapNeedsCamera): after update(), drop the map's curve speed while the camera sees no matching
+    curve. With the camera's sharpest predicted curvature (1/m, SCC-V's model plan) and a map curve: the camera must
+    see at least MAP_GATE_ON x the map curve's curvature, until it falls below MAP_GATE_OFF x. Otherwise (no
+    curvature, or after a fault in that gate) the older gate on the SCC-V predicted lateral accel (m/s^2), hysteresis
+    CAMERA_CURVE_ON / CAMERA_CURVE_OFF."""
+    agree = False
+    if self.maverick and self.mav_agree_gate and predicted_curvature is not None:
+      try:
+        agree = self._agreement_gate(float(predicted_curvature))
+      except Exception:
+        cloudlog.exception("Maverick map curve agreement gate failed; using the camera lateral accel gate from now on")
+        self.mav_agree_gate = False
+        self.camera_sees_curve = False
+        agree = False
+    if agree:
+      pass
+    elif not self.long_enabled or predicted_lat_accel != predicted_lat_accel:  # disengaged or NaN
       self.camera_sees_curve = False
     elif predicted_lat_accel >= CAMERA_CURVE_ON:
       self.camera_sees_curve = True
@@ -166,6 +214,22 @@ class SmartCruiseControlMap:
     if self.camera_gated:
       self.is_active = False
       self.output_v_target = V_CRUISE_UNSET
+
+  def _agreement_gate(self, k_cam: float) -> bool:
+    """Sets camera_sees_curve from the curvature ratio; False when it cannot judge (no camera curvature: NaN)."""
+    if k_cam != k_cam:
+      return False
+    if not self.long_enabled or self.mav_curve_v <= 0.:
+      self.mav_curve_k, self.mav_gate_ratio = 0., float("nan")
+      self.camera_sees_curve = False
+      return True
+    self.mav_curve_k = self.lat_accel / self.mav_curve_v ** 2
+    self.mav_gate_ratio = k_cam / self.mav_curve_k
+    if self.mav_gate_ratio >= MAP_GATE_ON:
+      self.camera_sees_curve = True
+    elif self.mav_gate_ratio < MAP_GATE_OFF:
+      self.camera_sees_curve = False
+    return True
 
   def get_v_target_from_control(self) -> float:
     if self.is_active:
@@ -213,6 +277,16 @@ class SmartCruiseControlMap:
     # only look at values from our current position forward
     forward_points = self.target_velocities[min_idx:]
     forward_distances = distances[min_idx:]
+
+    # Maverick tune (byu208): the distance-aware ramp. A fault is logged once and switches back to the step below.
+    if self.maverick and self.mav_ramp:
+      try:
+        self._mav_ramp(forward_points, forward_distances)
+        return
+      except Exception:
+        cloudlog.exception("Maverick map curve ramp failed; using the map's step to the curve speed from now on")
+        self.mav_ramp = False
+        self.v_target, self.target_lat, self.target_lon = 0.0, 0.0, 0.0
 
     # find velocities that we are within the distance we need to adjust for
     valid_velocities = []
@@ -288,6 +362,25 @@ class SmartCruiseControlMap:
     self.target_lat = target_lat
     self.target_lon = target_lon
 
+  def _mav_ramp(self, forward_points: list, forward_distances: list) -> None:
+    """Maverick tune: v_target = the lowest ramp speed (map_ramp_speed) over the curve points ahead that are slower
+    than the truck, while it is below the truck's speed; else 0 (nothing to slow for). mav_curve_v is the curve speed
+    of that point (for the camera agreement gate)."""
+    best_v, best_tv, best = float("inf"), 0.0, (0.0, 0.0)
+    for point, d in zip(forward_points, forward_distances, strict=True):
+      tv = float(point["velocity"])
+      if not tv < self.v_ego:
+        continue
+      vr = map_ramp_speed(self.v_ego, tv, float(d), self.target_offset)
+      if vr < best_v:
+        best_v, best_tv, best = vr, tv, (point["latitude"], point["longitude"])
+    if best_v < self.v_ego:
+      self.v_target, self.mav_curve_v = best_v, best_tv
+      self.target_lat, self.target_lon = best
+    else:
+      self.v_target, self.mav_curve_v = 0.0, 0.0
+      self.target_lat, self.target_lon = 0.0, 0.0
+
   def _update_state_machine(self) -> tuple[bool, bool]:
     # ENABLED, TURNING
     if self.state != MapState.disabled:
@@ -337,6 +430,8 @@ class SmartCruiseControlMap:
 
     self.update_params()
     self.update_calculations(sm)
+    if not (self.maverick and self.mav_ramp):  # Maverick tune: the step's target is the curve speed itself
+      self.mav_curve_v = self.v_target if 0.0 < self.v_target < 100.0 else 0.0
 
     self.is_enabled, self.is_active = self._update_state_machine()
 

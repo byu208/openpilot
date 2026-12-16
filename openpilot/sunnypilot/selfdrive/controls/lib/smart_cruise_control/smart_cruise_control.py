@@ -17,4 +17,5 @@ class SmartCruiseControl:
   def update(self, sm: messaging.SubMaster, long_enabled: bool, long_override: bool, v_ego: float, a_ego: float, v_cruise: float) -> None:
     self.map.update(sm, long_enabled, long_override, v_ego, a_ego, v_cruise)
     self.vision.update(sm, long_enabled, long_override, v_ego, a_ego, v_cruise)
-    self.map.apply_camera_gate(self.vision.max_pred_lat_acc)  # Maverick tune: MavMapNeedsCamera
+    # Maverick tune: MavMapNeedsCamera (the camera's sharpest predicted curvature against the map curve's)
+    self.map.apply_camera_gate(self.vision.max_pred_lat_acc, getattr(self.vision, "mav_max_pred_curvature", None))
