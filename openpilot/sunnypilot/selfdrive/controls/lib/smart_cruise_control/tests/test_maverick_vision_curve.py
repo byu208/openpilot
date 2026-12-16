@@ -206,5 +206,84 @@ class TestController(Settings):
     self.assertEqual(c.state, VisionState.enabled)
 
 
+# Regression, 2026-12-15 drive home: the tests above hand the controller Python lists (SimpleNamespace), which slice.
+# In plannerd, sm['modelV2'].position.x is a capnp list reader, which takes an integer index but no slice, so
+# mav_approach_speed's x[:n] raised "TypeError: an integer is required" on the first engaged frame and plannerd died
+# ("TAKE CONTROL IMMEDIATELY / Process Not Running"). These tests use the same reader types plannerd gets.
+def capnp_sm(model, curvature=0.0):
+  """{modelV2, controlsState} as SubMaster hands them to plannerd: readers parsed from serialized messages."""
+  import openpilot.cereal.messaging as messaging
+  m = messaging.new_message("modelV2")
+  md = m.modelV2
+  md.position.x = [float(v) for v in model.position.x]
+  md.position.y = [0.0] * len(model.position.x)
+  md.velocity.x = [float(v) for v in model.velocity.x]
+  md.orientationRate.z = [float(v) for v in model.orientationRate.z]
+  c = messaging.new_message("controlsState")
+  c.controlsState.curvature = float(curvature)
+  return {"modelV2": messaging.log_from_bytes(m.to_bytes()).modelV2,
+          "controlsState": messaging.log_from_bytes(c.to_bytes()).controlsState}
+
+
+class TestLiveMessageTypes(Settings):
+  def test_reader_lists_do_not_slice(self):
+    # the premise: if this ever stops raising, the reason for the copy in mav_approach_speed is gone, nothing more
+    md = capnp_sm(plan(25.0))["modelV2"]
+    with self.assertRaises(TypeError):
+      md.position.x[:3]
+
+  def test_approach_speed_takes_capnp_lists(self):
+    k = 2.8 / 25.0 ** 2
+    p = plan(25.0, 100.0, 1e9, k)
+    md = capnp_sm(p)["modelV2"]
+    from_lists = vc.mav_approach_speed(25.0, 1.4, p.position.x, p.orientationRate.z, p.velocity.x)
+    from_capnp = vc.mav_approach_speed(25.0, 1.4, md.position.x, md.orientationRate.z, md.velocity.x)
+    self.assertLess(from_capnp, 25.0)
+    self.assertAlmostEqual(from_capnp, from_lists, places=4)  # float32 on the wire
+    straight = capnp_sm(plan(25.0))["modelV2"]
+    self.assertEqual(vc.mav_approach_speed(25.0, 1.4, straight.position.x, straight.orientationRate.z,
+                                           straight.velocity.x), math.inf)
+    # ndarrays (what the upstream code builds) also work
+    self.assertAlmostEqual(vc.mav_approach_speed(25.0, 1.4, np.array(p.position.x), np.array(p.orientationRate.z),
+                                                 np.array(p.velocity.x)), from_lists)
+
+  def test_controller_engaged_with_capnp_messages(self):
+    # entering, turning and leaving, engaged, on the message types plannerd gets: no exception, same targets as lists
+    v = 20.0
+    k = 2.8 / 25.0 ** 2
+    steps = [(plan(25.0, 100.0, 1e9, k), 25.0, 0.0, 3), (plan(v, 0.0, 1e9, 3.0 / v ** 2), v, 1.8 / v ** 2, 4),
+             (plan(v, 0.0, 1e9, 3.0 / v ** 2), v, 1.2 / v ** 2, 1), (plan(v), v, 0.0, 3)]
+    a, b = self.controller(), self.controller()
+    for model, speed, curv, frames in steps:
+      for _ in range(frames):
+        with patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
+          a.update(capnp_sm(model, curv), True, False, speed, 0.0, 30.0)
+          b.update(sm(model, curv), True, False, speed, 0.0, 30.0)
+        self.assertEqual(a.state, b.state)
+        self.assertAlmostEqual(a.output_v_target, b.output_v_target, places=3)
+    self.assertFalse(a.mav_failed)
+    self.assertTrue(a.maverick)
+
+  def test_error_in_maverick_approach_falls_back_and_logs_once(self):
+    # guard: an exception in the Maverick addition switches it off (sunnypilot's own target) instead of killing plannerd
+    k = 2.8 / 25.0 ** 2
+    model = plan(25.0, 100.0, 1e9, k)
+    c = self.controller()
+    with patch.object(vc, "mav_approach_speed", side_effect=TypeError("boom")), \
+         patch.object(vc.cloudlog, "exception") as log, \
+         patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):  # still BluePilot after the fallback
+      for _ in range(5):
+        c.update(sm(model), True, False, 25.0, 0.0, 30.0)
+    out = c.output_v_target
+    self.assertEqual(log.call_count, 1)
+    self.assertTrue(c.mav_failed)
+    self.assertFalse(c.maverick)
+    self.assertEqual(c.state, VisionState.entering)
+    self.assertAlmostEqual(c.a_lat_reg_max, 1.4)  # Curve Speed still applies
+    # sunnypilot's own SCC-V target, as before 2026-12-15
+    self.assertAlmostEqual(out, max(c.v_target, MIN_V) + c.a_target * vc._NO_OVERSHOOT_TIME_HORIZON)
+    self.assertLess(out, 25.0)
+
+
 if __name__ == "__main__":
   unittest.main()

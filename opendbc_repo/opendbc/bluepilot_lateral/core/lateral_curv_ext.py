@@ -23,6 +23,7 @@ from numpy import clip, interp
 
 from ...car.common.pid import PIDController
 from ...car import ACCELERATION_DUE_TO_GRAVITY
+from ...car.carlog import carlog  # Maverick tune (byu208): logs a failed Maverick correction once
 from ...car.lateral import ISO_LATERAL_ACCEL, apply_std_steer_angle_limits
 from ...car.ford.values import CarControllerParams, FordFlags
 from .values_ext import BP_ANGLE_LIMITS, CURVATURE_MAX, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW
@@ -469,7 +470,10 @@ class LateralCurvExt:
 
   def _mav_low_speed_correction(self, CS, reset_steering: bool) -> float:
     """Maverick tune (byu208): the low-speed left-lane correction (1/m), 0.0 unless MavLeftLaneLowSpeed is published
-    on and a shift is applied. Read only from the model's own lane lines; never raises."""
+    on and a shift is applied. Read only from the model's own lane lines; never raises: any error is logged once and
+    switches the correction off for the rest of this run."""
+    if getattr(self, "mav_low_speed_failed", False):
+      return 0.0
     if not (self.mav_left_lane_low_speed and self.mav_left_lane_shift > 0.0) or self.inputs.model is None:
       self.mav_low_speed.reset()
       return 0.0
@@ -487,7 +491,9 @@ class LateralCurvExt:
                                        blinker, bool(self.lane_change), reset_steering, float(line_conf), float(centre_0),
                                        float(centre_ahead), float(self.custom_path_offset_curv - self.mav_left_lane_shift),
                                        float(speed_factor))
-    except (IndexError, AttributeError, TypeError, ValueError):
+    except Exception:
+      carlog.exception("Maverick low-speed left-lane correction failed; switched off for this run")
+      self.mav_low_speed_failed = True
       self.mav_low_speed.reset()
       return 0.0
 

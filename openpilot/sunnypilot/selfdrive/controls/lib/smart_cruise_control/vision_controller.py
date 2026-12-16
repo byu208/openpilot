@@ -10,6 +10,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import custom
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control import MIN_V
@@ -59,16 +60,24 @@ MAV_MIN_CURVATURE = 1e-5  # 1/m: straighter plan points never ask for a curve sp
 MAV_MIN_TURN_LAT_ACC = 0.1  # m/s^2: floor of the measured lateral accel in the in-curve target
 
 
+def _float_array(seq) -> np.ndarray:
+  """A 1-D float array from a list, an ndarray or a capnp list reader."""
+  return np.array(list(seq), dtype=float)
+
+
 def mav_approach_speed(v_ego: float, lat_limit: float, x, yaw_rate, vel,
                        decel: float = MAV_PLAN_DECEL, lag: float = MAV_PLAN_LAG) -> float:
   """Highest speed now from which every point of the model plan (position.x, orientationRate.z, velocity.x) can
   still be reached at its curve speed for lat_limit, braking at decel after lag seconds. inf if no point ahead is
   faster than its curve speed allows."""
+  # The live inputs are capnp list readers (modelV2 fields), which take an integer index but no slice: copy them into
+  # arrays first. Slicing them directly crashed plannerd on the first engaged frame of 2026-12-15's drive home.
+  x, yaw_rate, vel = _float_array(x), _float_array(yaw_rate), _float_array(vel)
   n = min(len(x), len(yaw_rate), len(vel))
   if n == 0:
     return float("inf")
-  x = np.asarray(x[:n], dtype=float)
-  curv = np.abs(np.asarray(yaw_rate[:n], dtype=float)) / np.maximum(np.asarray(vel[:n], dtype=float), 1.0)
+  x = x[:n]
+  curv = np.abs(yaw_rate[:n]) / np.maximum(vel[:n], 1.0)
   ok = curv > MAV_MIN_CURVATURE
   if not np.any(ok):
     return float("inf")
@@ -101,6 +110,7 @@ class SmartCruiseControlVision:
     # Maverick tune (byu208): distance-aware approach and measured in-curve speed (BluePilot only)
     from openpilot.common.bluepilot import is_bluepilot
     self.maverick = is_bluepilot()
+    self.mav_failed = False  # set when the guarded Maverick approach raised and was switched off
     self.v_approach = float("inf")
     self.v_turn = 0.
 
@@ -158,11 +168,19 @@ class SmartCruiseControlVision:
       self.v_target = (self.a_lat_reg_max / max_curve) ** 0.5  # Maverick tune: was _A_LAT_REG_MAX
 
       # Maverick tune (byu208): approach speed from the plan's distances, in-curve speed from the measured accel
+      # Guarded: an error here switches the Maverick approach off for the rest of this run (sunnypilot's own SCC-V
+      # target, as before 2026-12-15, takes over) and is logged once, instead of taking plannerd down.
       if self.maverick:
-        md = sm['modelV2']
-        self.v_approach = mav_approach_speed(v_ego, self.a_lat_reg_max, md.position.x, md.orientationRate.z,
-                                             md.velocity.x)
-        self.v_turn = v_ego * (self.a_lat_reg_max / max(self.current_lat_acc, MAV_MIN_TURN_LAT_ACC)) ** 0.5
+        try:
+          md = sm['modelV2']
+          self.v_approach = mav_approach_speed(v_ego, self.a_lat_reg_max, md.position.x, md.orientationRate.z,
+                                               md.velocity.x)
+          self.v_turn = v_ego * (self.a_lat_reg_max / max(self.current_lat_acc, MAV_MIN_TURN_LAT_ACC)) ** 0.5
+        except Exception:
+          cloudlog.exception("Maverick camera-curve approach failed; using sunnypilot's own SCC-V target from now on")
+          self.maverick = False
+          self.mav_failed = True
+          self.v_approach = float("inf")
 
   def _update_state_machine(self) -> tuple[bool, bool]:
     # ENABLED, ENTERING, TURNING, LEAVING, OVERRIDING

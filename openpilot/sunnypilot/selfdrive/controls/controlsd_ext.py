@@ -124,9 +124,12 @@ class ControlsExt(ModelStateBase):
 
   def mav_left_lane_entries(self, sm: messaging.SubMaster, published: list[dict]) -> list[dict]:
     """Maverick tune (byu208): run the left-lane shift once per modelV2 frame and publish its state every frame
-    (MavLeftLaneShift is what the Ford lateral applies). Any error publishes no shift."""
+    (MavLeftLaneShift is what the Ford lateral applies). Any error publishes no shift, is logged once and switches
+    the shift off for the rest of this run (MavLeftLaneShift 0.0: the lateral is then exactly as without it)."""
     if getattr(self, "mav_left_lane", None) is None:
       self.mav_left_lane = LeftLaneBias()
+    if getattr(self, "mav_left_lane_failed", False):
+      return self.mav_left_lane.entries()
     try:
       if sm.updated['modelV2']:
         from openpilot.common import maverick_settings as mav
@@ -143,8 +146,9 @@ class ControlsExt(ModelStateBase):
                                   low_speed=mav.on("MavLeftLaneLowSpeed"))
       return self.mav_left_lane.entries()
     except Exception:
-      cloudlog.exception("Maverick left-lane shift failed; publishing none")
-      self.mav_left_lane.reset()
+      cloudlog.exception("Maverick left-lane shift failed; switched off for this run")
+      self.mav_left_lane_failed = True
+      self.mav_left_lane = LeftLaneBias()  # fresh state: shift 0.0, inactive
       return self.mav_left_lane.entries()
 
   # Maverick tune (byu208)

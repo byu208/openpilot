@@ -203,6 +203,21 @@ class TestInLateral(unittest.TestCase):
     self.assertEqual(run.lat.mav_low_speed.curvature, 0.0)
     self.assertTrue(math.isfinite(run.lat.mav_low_speed_curvature))
 
+  def test_any_error_switches_it_off_for_the_run_and_logs_once(self):
+    # guard: an unexpected exception (not only the four parse errors) must not take card down
+    from unittest.mock import patch
+    from ..core import lateral_curv_ext as lce
+    run = Runner()
+    with patch.object(run.lat.mav_low_speed, "update", side_effect=ZeroDivisionError("boom")), \
+         patch.object(lce.carlog, "exception") as log:
+      out = [run.step(ON, v=4.0) for _ in range(40)]
+    self.assertEqual(log.call_count, 1)
+    self.assertTrue(run.lat.mav_low_speed_failed)
+    self.assertEqual(run.lat.mav_low_speed_curvature, 0.0)
+    # off for the run: the commands are those of the shift without the low-speed correction
+    shift_only, _ = _series({**ON, "MavLeftLaneLowSpeed": b"0"}, n=40, v=4.0)
+    self.assertEqual(out, shift_only)
+
 
 if __name__ == "__main__":
   unittest.main()

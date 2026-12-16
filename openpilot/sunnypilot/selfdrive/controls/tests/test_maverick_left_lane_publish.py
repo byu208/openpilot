@@ -97,6 +97,45 @@ class TestLeftLanePublish(unittest.TestCase):
     e = _entries(self.ext, bad)
     self.assertEqual((e["MavLeftLaneActive"], e["MavLeftLaneShift"]), (b"0", b"0.0000"))
 
+  def test_error_switches_it_off_for_the_run_and_logs_once(self):
+    from unittest.mock import patch
+    from openpilot.sunnypilot.selfdrive.controls import controlsd_ext
+    self.run_frames(200)
+    bad = FakeSM()
+    bad.data["carState"] = None
+    with patch.object(controlsd_ext.cloudlog, "exception") as log:
+      _entries(self.ext, bad)
+      _entries(self.ext, bad)
+      e = self.run_frames(300)  # good frames again: stays off, no more log lines
+    self.assertEqual(log.call_count, 1)
+    self.assertEqual((e["MavLeftLaneActive"], e["MavLeftLaneShift"]), (b"0", b"0.0000"))
+
+  def test_capnp_model_frame(self):
+    # the detector reads the same reader types controlsd gets from SubMaster (not only SimpleNamespace)
+    import openpilot.cereal.messaging as messaging
+    from openpilot.selfdrive.controls.lib.maverick_left_lane import model_frame
+    m = messaging.new_message("modelV2")
+    md = m.modelV2
+    ll = md.init("laneLines", 4)
+    for line, y in zip(ll, (-2.8, -1.8, 1.8, 5.4), strict=True):
+      line.x = [float(i) for i in range(33)]
+      line.y = [y] * 33
+    md.laneLineProbs = [0.1, 0.95, 0.95, 0.9]
+    re = md.init("roadEdges", 2)
+    for edge, y in zip(re, (-2.6, 9.5), strict=True):
+      edge.x = [float(i) for i in range(33)]
+      edge.y = [y] * 33
+    md.roadEdgeStds = [0.3, 0.4]
+    reader = messaging.log_from_bytes(m.to_bytes()).modelV2
+    f = model_frame(reader)
+    self.assertIsNotNone(f)
+    self.assertAlmostEqual(f.ll_y[1], -1.8, places=5)
+    self.assertFalse(f.lane_change)
+    e = None
+    for _ in range(140):
+      e = _entries(self.ext, FakeSM(model=reader))
+    self.assertEqual(e["MavLeftLaneActive"], b"1")
+
   def test_works_without_init(self):
     ext = ControlsExt.__new__(ControlsExt)  # no mav_left_lane, no mav_lat_active: publishes, never active
     e = {x["key"]: x["value"] for x in ext.mav_left_lane_entries(FakeSM(), [])}
