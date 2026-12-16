@@ -1,8 +1,10 @@
 """Maverick tune (byu208): map curve slowdown with the Maverick settings (map_controller.py)."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 from openpilot.common import maverick_settings as mav
@@ -295,6 +297,129 @@ class TestMapAgreementGate(unittest.TestCase):
     c.apply_camera_gate(v.max_pred_lat_acc, v.mav_max_pred_curvature)
     self.assertAlmostEqual(c.mav_gate_ratio, 0.8, places=3)
     self.assertAlmostEqual(c.output_v_target, V_MAP, places=3)
+
+
+def _as_lists(msgs: dict) -> dict:
+  """The same messages as plain Python objects and lists (what the other tests feed)."""
+  out = {}
+  for k, m in msgs.items():
+    if k == "modelV2":
+      out[k] = NS(position=NS(x=list(m.position.x)), velocity=NS(x=list(m.velocity.x)),
+                  orientationRate=NS(z=list(m.orientationRate.z)))
+    elif k == "controlsState":
+      out[k] = NS(curvature=float(m.curvature))
+    else:
+      out[k] = NS(latitude=float(m.latitude), longitude=float(m.longitude))
+  return out
+
+
+class LiveTypes(unittest.TestCase):
+  """SmartCruiseControl (camera and map) on the types plannerd really gets: capnp readers for modelV2, controlsState
+  and the GPS message from SubMaster, and the curve list as the string mapd writes to the MapTargetVelocities param
+  (here a real Params store in a temporary folder, never the device's own). Each frame is also run on plain-list
+  copies of the same messages, and both must give exactly the same targets, gate state and ratio."""
+  def setUp(self):
+    TestMaverickMapCurve.setUp(self)
+    mav.PATH.write_text(json.dumps({"MavCurveLatAccel": 1.4}))  # drive b's setting: the map uses 1.6
+    mav._cache_mtime = None
+    self._pdir = tempfile.TemporaryDirectory()
+
+  def tearDown(self):
+    self._pdir.cleanup()
+    TestMaverickMapCurve.tearDown(self)
+
+  def scc_pair(self, curve_list, gps_key):
+    from openpilot.common.params import Params
+    from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
+    store = Params(self._pdir.name)
+    store.put("MapTargetVelocities", json.dumps(curve_list), block=True)
+    text = store.get("MapTargetVelocities")
+    self.assertEqual(json.loads(text), curve_list)
+    pair = []
+    for mem in (store, NS(get=lambda k: text)):
+      with patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
+        scc = SmartCruiseControl()
+      scc.vision.params = scc.map.params = NS(get_bool=lambda k: False)  # the Maverick switches (default on) decide
+      scc.map.mem_params = mem
+      scc.map.gps_location_service = gps_key
+      pair.append(scc)
+    return pair
+
+  def run_pair(self, pair, frames, v_cruise=30.0):
+    """frames: (msgs of capnp readers, v_ego). Returns the per-frame trace of the reader run."""
+    trace = []
+    for msgs, v_ego in frames:
+      out = []
+      for scc, m in zip(pair, (msgs, _as_lists(msgs)), strict=True):
+        with patch("openpilot.common.bluepilot.is_bluepilot", return_value=True):
+          scc.update(m, True, False, v_ego, 0.0, v_cruise)
+        r = scc.map.mav_gate_ratio
+        out.append((scc.map.output_v_target, scc.map.camera_sees_curve, scc.map.mav_curve_v, -1.0 if r != r else r,
+                    scc.vision.output_v_target, scc.vision.mav_max_pred_curvature))
+      self.assertEqual(out[0], out[1])  # readers and lists agree exactly
+      trace.append((v_ego,) + out[0])
+    for scc in pair:  # no guard fired
+      self.assertTrue(scc.map.mav_ramp and scc.map.mav_agree_gate and scc.vision.maverick and scc.vision.mav_hold)
+    return trace
+
+
+class TestMapOnCapnpReaders(LiveTypes):
+  def test_ramp_and_gate_on_schema_built_readers(self):
+    import openpilot.cereal.messaging as messaging
+    from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.tests.test_maverick_vision_curve import \
+      capnp_sm, plan
+    k_map = 2.0 / 15.0 ** 2  # the map curve's curvature (mapd: 15 m/s at 2.0)
+    pair = self.scc_pair(CURVE, "gpsLocationExternal")
+    frames, s, v = [], 0.0, 25.0
+    while s < 240.0:
+      g = messaging.new_message("gpsLocationExternal")
+      g.gpsLocationExternal.latitude = s / mc.R * mc.TO_DEGREES
+      g.gpsLocationExternal.longitude = 0.0
+      # the camera sees the curve once it is within 150 m, at 0.9 x the map's curvature
+      msgs = capnp_sm(plan(v, max(280.0 - s, 0.0), 1e9, 0.9 * k_map) if 280.0 - s < 150.0 else plan(v))
+      msgs["gpsLocationExternal"] = messaging.log_from_bytes(g.to_bytes()).gpsLocationExternal
+      frames.append((msgs, v))
+      s += v * 0.05
+    trace = self.run_pair(pair, frames)
+    acting = [t for t in trace if t[1] < t[0]]
+    self.assertTrue(acting, "the map never slowed the truck")
+    self.assertTrue(all(t[2] for t in acting))  # it acts only with the gate open
+    self.assertAlmostEqual(max(t[4] for t in trace), 0.9, places=2)
+    self.assertTrue(any(t[1] == mc.V_CRUISE_UNSET and t[3] > 0 for t in trace))  # held while the camera did not see it
+
+
+@unittest.skipUnless(os.environ.get("MAV_CURVE_RLOG"), "set MAV_CURVE_RLOG to an rlog with a curve (route b seg 8)")
+class TestMapOnLoggedMessages(LiveTypes):
+  """Real logged modelV2, controlsState, carState and GPS messages up to the sharpest curve of the file, with an
+  accurate map curve point placed at the GPS position of that curve's apex (the curve list itself is not logged).
+  Run with MAV_CURVE_RLOG=/data/media/0/realdata/<route b>--8/rlog.zst (the freeway curve E2)."""
+  def test_real_curve_on_logged_readers(self):
+    from openpilot.tools.lib.logreader import LogReader
+    msgs = sorted(LogReader(os.environ["MAV_CURVE_RLOG"]), key=lambda m: m.logMonoTime)
+    gps_key = "gpsLocationExternal" if any(m.which() == "gpsLocationExternal" for m in msgs) else "gpsLocation"
+    latest, frames, apex = {}, [], (0.0, None, None, 0)
+    for m in msgs:
+      w = m.which()
+      if w in ("carState", "controlsState", gps_key, "modelV2"):
+        latest[w] = getattr(m, w)
+      if w == "controlsState" and "carState" in latest and gps_key in latest:
+        lat = latest["carState"].vEgo ** 2 * abs(latest["controlsState"].curvature)
+        if lat > apex[0]:
+          apex = (lat, abs(latest["controlsState"].curvature), latest[gps_key], len(frames))
+      if w == "modelV2" and len(latest) == 4:
+        frames.append(({"modelV2": latest["modelV2"], "controlsState": latest["controlsState"],
+                        gps_key: latest[gps_key]}, float(latest["carState"].vEgo)))
+    lat_apex, k_apex, gps_apex, i_apex = apex
+    self.assertGreater(lat_apex, 1.5, "no curve in this rlog")
+    curve = [{"latitude": float(gps_apex.latitude), "longitude": float(gps_apex.longitude),
+              "velocity": (mc.MAPD_TARGET_LAT_ACCEL / k_apex) ** 0.5}]
+    trace = self.run_pair(self.scc_pair(curve, gps_key), frames[:i_apex])
+    acting = [i for i, t in enumerate(trace) if t[1] < t[0]]
+    self.assertTrue(acting, "the map ramp never acted before the apex")
+    self.assertTrue(all(trace[i][2] for i in acting))
+    opened = next(i for i, t in enumerate(trace) if t[2])
+    self.assertLess(opened, len(trace) - 20, "the gate opened less than a second before the apex")
+    self.assertGreater(max(t[4] for t in trace), 0.9)  # a real curve: the camera agrees with the map
 
 
 if __name__ == "__main__":
