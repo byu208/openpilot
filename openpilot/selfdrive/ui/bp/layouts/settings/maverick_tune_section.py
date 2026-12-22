@@ -1,8 +1,8 @@
 """
 Maverick tune (byu208): the "Maverick Tune" section of the BluePilot settings page (TICI UI).
 
-Traffic launch, standstill auto-resume, curve speed (camera and map), blinker turn assist, calibration and the
-left-lane shift for motorcycles, each adjustable. Values live in the Maverick
+Traffic launch, standstill auto-resume, curve speed (camera and map), blinker turn assist, calibration, the
+left-lane shift for motorcycles, and the stop sign and light indicators, each adjustable. Values live in the Maverick
 settings file (openpilot.common.maverick_settings), not Params: the prebuilt params library cannot
 register new keys. Changes reach the car code within about a second, also while driving.
 """
@@ -187,6 +187,16 @@ class MaverickTuneSection:
       enabled=left_lane_on,
     )
 
+    self.stop_indicators_toggle = toggle_item(
+      lambda: tr("Stop sign and light indicators"),
+      lambda: tr("Show a stop sign or traffic light icon and the distance to it when one is ahead on your road (from the "
+                 "map), brighter when openpilot plans to stop there, and a stop line when it plans to stop with neither on "
+                 "the map. The light icon does not show the light's color. No icon does not mean no stop sign: the map "
+                 "misses some. Display only, it changes nothing about how the truck drives."),
+      initial_state=bool(mav.get("MavStopIndicators")),
+      callback=lambda state: _put_bool("MavStopIndicators", state),
+    )
+
     self.reset_btn = button_item(
       lambda: tr("Reset Maverick Tune"),
       lambda: tr("RESET"),
@@ -200,7 +210,7 @@ class MaverickTuneSection:
             self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.map_needs_camera_toggle,
             self.curve_lead, self.curve_brake,
             self.turn_assist_toggle, self.lane_change_cancel_toggle, self.fast_calib_toggle, self.left_lane_toggle, self.left_lane_offset,
-            self.left_lane_low_speed_toggle, self.reset_btn]
+            self.left_lane_low_speed_toggle, self.stop_indicators_toggle, self.reset_btn]
 
   def refresh(self) -> None:
     self.launch_toggle.action_item.set_state(bool(mav.get("MavLaunchGovernor")))
@@ -213,6 +223,7 @@ class MaverickTuneSection:
     self.fast_calib_toggle.action_item.set_state(bool(mav.get("MavFastCalib")))
     self.left_lane_toggle.action_item.set_state(bool(mav.get("MavLeftLaneBias")))
     self.left_lane_low_speed_toggle.action_item.set_state(bool(mav.get("MavLeftLaneLowSpeed")))
+    self.stop_indicators_toggle.action_item.set_state(bool(mav.get("MavStopIndicators")))
 
   def _reset(self) -> None:
     try:

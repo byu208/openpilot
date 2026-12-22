@@ -43,6 +43,8 @@ SETTINGS: dict[str, tuple] = {
   "MavLeftLaneLowSpeed": (False, None, None),  # also below 20 mph and through stops (car code curvature correction); off until verified
   # lane changes
   "MavLaneChangeCancel": (True, None, None),  # modeld desire_helper: steering against a started lane change for 0.25 s cancels it
+  # display
+  "MavStopIndicators": (True, None, None),  # UI only: stop sign and traffic light ahead, with the distance (mav_stop_indicators_bp.py)
 }
 
 

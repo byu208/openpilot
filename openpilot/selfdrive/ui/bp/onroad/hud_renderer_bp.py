@@ -3,6 +3,7 @@ from openpilot.common.params import Params
 from openpilot.cereal import custom
 from openpilot.selfdrive.ui.onroad.hud_renderer import UI_CONFIG, FONT_SIZES, COLORS
 from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP
+from openpilot.selfdrive.ui.bp.onroad.mav_stop_indicators_bp import StopIndicators
 from openpilot.selfdrive.ui.bp.onroad.steering_wheel_bp import SteeringWheelBP
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -35,6 +36,7 @@ class HudRendererBP(HudRendererSP):
     super().__init__()
     # BluePilot: the 3X wheel icon where upstream's removed experimental-mode button was
     self._steering_wheel = SteeringWheelBP(WHEEL_ICON_SIZE)
+    self._stop_indicators = StopIndicators()  # Maverick: stop sign and traffic light ahead
     self._bp_params = Params()
     self._brakes_on = False
     self.speed_right = 0
@@ -118,6 +120,7 @@ class HudRendererBP(HudRendererSP):
     self.turn_signal_controller.render(rect)
     self.circular_alerts_renderer.render(rect)
     self.rocket_fuel.render(rect, ui_state.sm)
+    self._stop_indicators.render(rect)  # Maverick: guarded, never raises
 
   def _draw_lateral_control_overlay(self, center_x: float, center_y: float, wheel_size: int) -> None:
     """The current lateral control mode as a level badge at the wheel button's lower right (the wheel turns)."""
