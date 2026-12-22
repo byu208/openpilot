@@ -7,13 +7,16 @@ from opendbc.sunnypilot.car.ford.bluepilot.maverick_tune import MaverickTune, RE
 
 MPH = 0.44704
 INACTIVE = CarControllerParams.INACTIVE_GAS
-# engine rpm at 50 Hz through a logged full-gas climb in third gear, 16 to 23 mph
+# engine rpm at 50 Hz through a logged full-gas climb in first gear, 9 to 17 mph
 LOGGED_CLIMB = [
-  2500, 2510, 2526, 2536, 2560, 2586, 2608, 2616, 2640, 2660, 2676, 2680, 2690, 2704, 2712, 2726,
-  2730, 2752, 2772, 2794, 2818, 2848, 2860, 2880, 2894, 2906, 2914, 2930, 2936, 2946, 2952, 2960,
-  2970, 2986, 2992, 3012, 3018, 3026, 3042, 3046, 3058, 3064, 3086, 3098, 3108, 3130, 3134, 3142,
-  3156, 3166, 3180, 3200, 3204, 3224, 3230, 3240, 3250, 3258, 3262, 3276, 3302, 3310, 3328, 3348,
-  3352, 3360, 3364, 3368, 3374, 3374, 3380, 3388, 3404, 3410, 3416, 3432, 3434, 3440, 3440, 3440,
+  2228, 2244, 2280, 2298, 2334, 2368, 2380, 2406, 2418, 2444, 2468, 2480, 2500, 2524, 2536, 2552,
+  2572, 2578, 2596, 2616, 2630, 2642, 2662, 2684, 2708, 2730, 2754, 2764, 2786, 2804, 2822, 2842,
+  2864, 2886, 2904, 2920, 2942, 2960, 2980, 3000, 3018, 3038, 3056, 3074, 3088, 3102, 3116, 3128,
+  3140, 3152, 3164, 3178, 3190, 3212, 3224, 3240, 3252, 3268, 3280, 3304, 3318, 3334, 3350, 3374,
+  3388, 3402, 3414, 3426, 3436, 3444, 3450, 3460, 3468, 3476, 3484, 3496, 3508, 3530, 3542, 3558,
+  3568, 3580, 3598, 3606, 3618, 3624, 3630, 3640, 3642, 3654, 3662, 3676, 3684, 3692, 3698, 3704,
+  3716, 3720, 3726, 3732, 3736, 3740, 3740, 3740, 3746, 3750, 3742, 3744, 3746, 3744, 3742, 3744,
+  3748, 3750, 3748, 3754, 3760, 3766, 3770, 3774,
 ]
 
 
@@ -70,61 +73,35 @@ class TestLaunchGovernor(unittest.TestCase):
       out.append((rpm, self.run_long(gas, mph=mph, rpm=rpm, **params)[1]))
     return out
 
-  def test_rpm_governor_backs_off_and_releases(self):
-    self.run_long(1.0, frames=200, rpm=2500)
-    _, gas = self.run_long(1.0, frames=8, rpm=3200)  # over the limit, however it got there
-    self.assertAlmostEqual(gas, 0.6)  # 2.5 m/s^3 down to the light gas
-    _, gas = self.run_long(1.0, frames=10, rpm=3200)
-    self.assertAlmostEqual(gas, 0.4)  # then 1.0 m/s^3
-    _, gas = self.run_long(1.0, frames=100, rpm=3200)
-    self.assertEqual(gas, 0.0)  # coasts, never brakes
-    for k in range(250):  # no upshift: the rpm sinks at 100 rpm/s to 2700
-      _, gas = self.run_long(1.0, rpm=3200 - 2 * (k + 1))
-    self.assertEqual(gas, 0.0)  # hysteresis: still held 300 rpm under the limit
-    _, gas = self.run_long(1.0, frames=1, rpm=2500)
-    self.assertAlmostEqual(gas, 1.8 * 0.02)  # released, ramps back in
+  def test_rpm_governor_holds_steady_over_the_limit(self):
+    self.run_long(1.0, frames=200, rpm=2900)
+    self.assertAlmostEqual(self.run_long(1.0, frames=100, rpm=3200)[1], 1.0)  # not lifted: a lift makes the PCM hold the gear
+    self.assertAlmostEqual(self.run_long(1.5, frames=50, rpm=3200)[1], 1.0)  # and not raised
+    self.assertAlmostEqual(self.run_long(0.4, frames=1, rpm=3200)[1], 0.4)  # the planner may still lower it
+    self.assertAlmostEqual(self.run_long(1.0, frames=1, rpm=2700)[1], 0.4)  # hysteresis: still held 300 rpm under the limit
+    self.assertAlmostEqual(self.run_long(1.0, frames=1, rpm=2500)[1], 0.4 + 1.8 * 0.02)  # released, ramps back in
 
-  def test_rpm_governor_acts_before_the_limit(self):
-    trace = self.climb(2300, 3000, 600)  # the logged full-gas climb rate
-    first = next(rpm for rpm, gas in trace if gas < 1.98)
-    self.assertGreater(first, 2700)
-    self.assertLess(first, 2800)  # 0.4 s ahead of the limit
-    self.assertAlmostEqual(min(gas for _, gas in trace), 1.0, delta=0.15)
-
-  def test_rpm_governor_eases_to_light_gas_below_the_limit(self):
-    self.climb(2300, 2790, 600)
-    _, gas = self.run_long(2.0, frames=9, mph=20, rpm=2790)
-    trace = [self.run_long(2.0, mph=20, rpm=2790 + 4 * k)[1] for k in range(50)]  # creeping up to 2990
-    self.assertGreaterEqual(min([gas] + trace), 0.6 - 1e-9)
-
-  def test_slow_climb_below_the_limit_is_untouched(self):
-    self.assertEqual({round(g, 6) for _, g in self.climb(2000, 2900, 200, gas=1.5)}, {1.5})
-
-  def test_downshift_far_below_the_limit_is_untouched(self):
-    self.assertEqual({round(g, 6) for _, g in self.climb(1800, 2300, 2500, gas=0.9, mph=52)}, {0.9})
-
-  def test_release_when_the_upshift_starts(self):
-    self.climb(2300, 3050, 600)
-    self.assertTrue(self.mav.rpm_hold)
-    for k in range(1, 12):  # the upshift drops the rpm at 2000 rpm/s
-      self.run_long(2.0, mph=20, rpm=3050 - 40 * k)
-    self.assertFalse(self.mav.rpm_hold)  # let go by 2610 rpm, on the way down
+  def test_rpm_governor_cuts_past_the_margin(self):
+    self.run_long(1.0, frames=200)
+    self.assertAlmostEqual(self.run_long(1.0, frames=10, rpm=3450)[1], 1.0 - 10 * 2.5 * 0.02)
+    self.assertAlmostEqual(self.run_long(1.0, frames=5, rpm=3300)[1], 1.0 - 15 * 2.5 * 0.02)  # keeps cutting until let go
+    self.assertEqual(self.run_long(1.0, frames=100, rpm=3450)[1], 0.0)  # coasts, never brakes
+    self.assertAlmostEqual(self.run_long(1.0, frames=1, rpm=2500)[1], 1.8 * 0.02)
 
   def test_no_stale_state_after_a_brake(self):
-    self.climb(2300, 3050, 600)
-    self.assertTrue(self.mav.rpm_over)
-    self.mav.update_long(cc(), cc_sp(), cs(20, rpm=2900), -1.0, INACTIVE, True)
-    self.assertFalse(self.mav.rpm_hold or self.mav.rpm_over)
+    self.run_long(1.0, frames=200, rpm=3500)
+    self.assertTrue(self.mav.rpm_cut)
+    self.mav.update_long(cc(), cc_sp(), cs(20, rpm=3300), -1.0, INACTIVE, True)
+    self.assertFalse(self.mav.rpm_hold or self.mav.rpm_cut)
+    _, gas = self.run_long(0.5, frames=50, rpm=3300)
+    self.assertAlmostEqual(gas, 0.0)  # over the limit it may not rise from where it restarts
 
-  def test_logged_full_gas_launch(self):
-    """2026-12-16 drive, gear 3, request 2.0: the first build sent 1.99 at 3000 rpm and the engine ran on to 3440."""
-    log_rpm = LOGGED_CLIMB
-    self.run_long(2.0, frames=200, mph=17, rpm=log_rpm[0], MavLaunchAccelMax=b"2.0")
-    sent = [self.run_long(2.0, mph=20, rpm=r, MavLaunchAccelMax=b"2.0")[1] for r in log_rpm]
-    at_limit = next(g for r, g in zip(log_rpm, sent, strict=True) if r > 3000)
-    self.assertLess(at_limit, 0.7)
-    self.assertLess(sent[-1], 0.1)
-    self.assertGreaterEqual(min(sent), 0.0)
+  def test_logged_first_gear_launch(self):
+    """2026-12-21 evening, first gear, request 2.0: the lift from 3000 rpm kept the truck in first gear for 3.1 s, to 3850 rpm."""
+    self.run_long(2.0, frames=200, mph=9, rpm=LOGGED_CLIMB[0], MavLaunchAccelMax=b"2.0")
+    sent = [(r, self.run_long(2.0, mph=13, rpm=r, MavLaunchAccelMax=b"2.0")[1]) for r in LOGGED_CLIMB]
+    self.assertEqual({g for r, g in sent if r <= 3400}, {2.0})  # the PCM sees no lift
+    self.assertLess(sent[-1][1], 0.1)  # the backstop still works if it never shifts
 
   def test_rpm_limit_zero_disables(self):
     self.run_long(1.0, frames=200)
