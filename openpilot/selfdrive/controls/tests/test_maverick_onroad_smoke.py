@@ -29,7 +29,8 @@ import unittest
 
 MARKERS = ("Maverick camera-curve approach failed", "Maverick left-lane shift failed",
            "Maverick low-speed left-lane correction failed", "Maverick in-curve hold failed",
-           "Maverick map curve ramp failed", "Maverick map curve agreement gate failed")
+           "Maverick map curve ramp failed", "Maverick map curve agreement gate failed",
+           "Maverick tight-curve warning failed")
 
 
 def _rlogs() -> list[str]:
@@ -167,7 +168,7 @@ class TestMaverickOnroadSmoke(unittest.TestCase):
     sp = [m for m in out if m.which() == "carControlSP"]
     self.assertGreater(len(sp), 0.9 * n_sds)
     keys = {p.key for p in sp[-1].carControlSP.params}
-    self.assertTrue({"MavLeftLaneShift", "MavLeftLaneActive", "MavCurveBraking"} <= keys, msg=str(keys))
+    self.assertTrue({"MavLeftLaneShift", "MavLeftLaneActive", "MavCurveBraking", "MavTightCurve"} <= keys, msg=str(keys))
     self.assertGreater(sum(1 for m in out if m.which() == "sendcan"), 0.9 * n_sds)  # card ran its controls loop
 
 

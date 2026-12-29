@@ -2,8 +2,8 @@
 Maverick tune (byu208): the "Maverick Tune" section of the BluePilot settings page (TICI UI).
 
 Traffic launch, standstill auto-resume, curve speed (camera and map), blinker turn assist, calibration, the
-left-lane shift for motorcycles, and the stop sign and light indicators, each adjustable. Values live in the Maverick
-settings file (openpilot.common.maverick_settings), not Params: the prebuilt params library cannot
+left-lane shift for motorcycles, the stop sign and light indicators, and the tight curve warning, each adjustable. Values
+live in the Maverick settings file (openpilot.common.maverick_settings), not Params: the prebuilt params library cannot
 register new keys. Changes reach the car code within about a second, also while driving.
 """
 from openpilot.common import maverick_settings as mav
@@ -197,6 +197,16 @@ class MaverickTuneSection:
       callback=lambda state: _put_bool("MavStopIndicators", state),
     )
 
+    self.tight_curve_toggle = toggle_item(
+      lambda: tr("Curve too tight warning"),
+      lambda: tr("Show a banner when openpilot wants to turn tighter than it can steer this truck (a circle of about 50 m, "
+                 "at any speed), so you can steer the curve yourself before the truck runs wide. It goes away when you "
+                 "steer. Screen only, no sound, and it changes nothing about how the truck drives. No banner does not "
+                 "mean openpilot will make the curve."),
+      initial_state=bool(mav.get("MavTightCurveWarning")),
+      callback=lambda state: _put_bool("MavTightCurveWarning", state),
+    )
+
     self.reset_btn = button_item(
       lambda: tr("Reset Maverick Tune"),
       lambda: tr("RESET"),
@@ -210,7 +220,7 @@ class MaverickTuneSection:
             self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.map_needs_camera_toggle,
             self.curve_lead, self.curve_brake,
             self.turn_assist_toggle, self.lane_change_cancel_toggle, self.fast_calib_toggle, self.left_lane_toggle, self.left_lane_offset,
-            self.left_lane_low_speed_toggle, self.stop_indicators_toggle, self.reset_btn]
+            self.left_lane_low_speed_toggle, self.stop_indicators_toggle, self.tight_curve_toggle, self.reset_btn]
 
   def refresh(self) -> None:
     self.launch_toggle.action_item.set_state(bool(mav.get("MavLaunchGovernor")))
@@ -224,6 +234,7 @@ class MaverickTuneSection:
     self.left_lane_toggle.action_item.set_state(bool(mav.get("MavLeftLaneBias")))
     self.left_lane_low_speed_toggle.action_item.set_state(bool(mav.get("MavLeftLaneLowSpeed")))
     self.stop_indicators_toggle.action_item.set_state(bool(mav.get("MavStopIndicators")))
+    self.tight_curve_toggle.action_item.set_state(bool(mav.get("MavTightCurveWarning")))
 
   def _reset(self) -> None:
     try:

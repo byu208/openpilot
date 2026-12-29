@@ -3,11 +3,12 @@ from __future__ import annotations
 import raylib_nb as rl
 from openpilot.cereal import log
 
-from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_PADDING, get_alert
+from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_HEIGHTS, ALERT_PADDING, get_alert
 from openpilot.selfdrive.ui.sunnypilot.onroad.alert_renderer import AlertRendererSP
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
+from openpilot.selfdrive.ui.bp.onroad.mav_tight_curve_bp import TightCurveBanner
 
 AlertSize = log.SelfdriveState.AlertSize
 AlertStatus = log.SelfdriveState.AlertStatus
@@ -31,9 +32,19 @@ PILL_BACKGROUND_COLOR = rl.Color(45, 45, 45, 255)
 class AlertRendererBP(AlertRendererSP):
   """BluePilot AlertRenderer with pill-shaped notifications below speed display."""
 
+  def __init__(self):
+    super().__init__()
+    self._tight_curve = TightCurveBanner()  # Maverick: "Curve Too Tight"
+    self._banner_shown = False
+
+  def _calculate_dynamic_height(self, size: int, width: int) -> int:
+    # Maverick: sunnypilot measures selfdrived's alert, which is not the one drawn while the banner shows
+    return ALERT_HEIGHTS[size] if self._banner_shown else super()._calculate_dynamic_height(size, width)
+
   def _render(self, rect: rl.Rectangle):
     from openpilot.selfdrive.ui.ui_state import ui_state
-    alert = get_alert(ui_state.sm)
+    alert = self._tight_curve.pick(get_alert(ui_state.sm))  # Maverick: guarded, never raises
+    self._banner_shown = alert is self._tight_curve.alert
     bp_ui_log.state("AlertRenderer", "has_alert", alert is not None)
     if alert:
       bp_ui_log.state("AlertRenderer", "alert_size", alert.size)

@@ -11,6 +11,7 @@ from openpilot.cereal import log, custom
 
 from opendbc.car import structs
 from openpilot.common.params import Params, UnknownKeyName
+from openpilot.common.realtime import DT_CTRL
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
@@ -18,6 +19,7 @@ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import BlinkerPauseLateral
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 from openpilot.selfdrive.controls.lib.maverick_left_lane import LeftLaneBias, model_frame  # Maverick tune (byu208)
+from openpilot.selfdrive.controls.lib import maverick_tight_curve  # Maverick tune (byu208)
 
 
 BP_PARAMS_REFRESH_PERIOD = 0.5  # seconds
@@ -41,6 +43,8 @@ class ControlsExt(ModelStateBase):
     # Maverick tune (byu208): left-lane shift for motorcycles; controlsd sets mav_lat_active each frame
     self.mav_left_lane = LeftLaneBias()
     self.mav_lat_active = False
+    self.mav_tight_curve = maverick_tight_curve.TightCurveWarning()
+    self.mav_tight_curve_failed = False
 
   def initialize_lateral_control(self, lac, CI, dt):
     enforce_torque_control = self.params.get_bool("EnforceTorqueControl")
@@ -118,7 +122,8 @@ class ControlsExt(ModelStateBase):
       self.fill_lateral_inputs(CC_SP.lateralInputs, sm)
       # Maverick tune (byu208): plus a per-frame flag, not cached, for BluePilot's highway braking hold
       published = self.published_params()
-      CC_SP.params = published + [self.mav_curve_braking_entry(sm)] + self.mav_left_lane_entries(sm, published)
+      CC_SP.params = published + [self.mav_curve_braking_entry(sm)] + self.mav_left_lane_entries(sm, published) + \
+        [self.mav_tight_curve_entry(sm, published)]
 
     return CC_SP
 
@@ -150,6 +155,30 @@ class ControlsExt(ModelStateBase):
       self.mav_left_lane_failed = True
       self.mav_left_lane = LeftLaneBias()  # fresh state: shift 0.0, inactive
       return self.mav_left_lane.entries()
+
+  def mav_tight_curve_entry(self, sm: messaging.SubMaster, published: list[dict]) -> dict:
+    """Maverick tune (byu208): is openpilot asking for a tighter curve than the car can be told to steer? Published for
+    the road view and the logs only. Any error is logged once and publishes "0" for the rest of this run."""
+    if self.mav_tight_curve_failed:
+      return maverick_tight_curve.entry(False)
+    try:
+      from opendbc.bluepilot_lateral.core.values_ext import CURVATURE_MAX
+      from openpilot.common import maverick_settings as mav
+      cs = sm['carState']
+      # desired_curvature is this frame's request to the car code, before its limit (set in Controls.state_control)
+      active = self.mav_tight_curve.update(self.desired_curvature, CURVATURE_MAX, cs.vEgo, self.mav_lat_active,
+                                           cs.steeringPressed, DT_CTRL)
+      return maverick_tight_curve.entry(active and mav.on(maverick_tight_curve.SETTING) and not self.mav_angle_mode(published))
+    except Exception:
+      cloudlog.exception("Maverick tight-curve warning failed; switched off for this run")
+      self.mav_tight_curve_failed = True
+      return maverick_tight_curve.entry(False)
+
+  @staticmethod
+  def mav_angle_mode(published: list[dict]) -> bool:
+    """BluePilot's Angle mode steers by the path angle, which CURVATURE_MAX does not limit."""
+    from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
+    return any(e["key"] == "FordPrefLateralControl" and int(e["value"]) == PrimaryLateralControl.angle for e in published)
 
   # Maverick tune (byu208)
   @staticmethod

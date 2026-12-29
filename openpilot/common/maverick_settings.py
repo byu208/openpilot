@@ -45,6 +45,7 @@ SETTINGS: dict[str, tuple] = {
   "MavLaneChangeCancel": (True, None, None),  # modeld desire_helper: steering against a started lane change for 0.25 s cancels it
   # display
   "MavStopIndicators": (True, None, None),  # UI only: stop sign and traffic light ahead, with the distance (mav_stop_indicators_bp.py)
+  "MavTightCurveWarning": (True, None, None),  # screen only: openpilot asks for a tighter curve than it can steer (maverick_tight_curve.py)
 }
 
 
