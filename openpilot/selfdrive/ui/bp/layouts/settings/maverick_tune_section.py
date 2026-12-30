@@ -55,8 +55,8 @@ class MaverickTuneSection:
 
     self.launch_toggle = toggle_item(
       lambda: tr("Traffic Launch"),
-      lambda: tr("In stop-and-go, pull away briskly when the car ahead moves, with a smooth build-up of gas, and ease "
-                 "off above the rpm limit so the transmission upshifts. Off: stock BluePilot launches."),
+      lambda: tr("In stop-and-go, pull away briskly when the car ahead moves, with a smooth build-up of gas, and limit "
+                 "the engine speed. Off: stock BluePilot launches."),
       initial_state=launch_on(),
       callback=lambda state: _put_bool("MavLaunchGovernor", state),
     )
@@ -71,9 +71,18 @@ class MaverickTuneSection:
       "MavLaunchJerk", 0.1, enabled=launch_on)
     self.rpm_limit = _stepper(
       lambda: tr("Upshift RPM"),
-      lambda: tr("Above this engine speed the gas eases off so the truck upshifts. Higher is more aggressive. "
-                 "Default 3000."),
+      lambda: tr("Above this engine speed openpilot gives no more gas. 400 rpm higher it eases off the gas, unless the "
+                 "truck is already shifting up. Default 3000."),
       "MavRpmLimit", 100, integer=True, enabled=launch_on)
+    self.first_gear_toggle = toggle_item(
+      lambda: tr("Gentler launch from a slow roll"),
+      lambda: tr("When the truck speeds up again without having stopped, ask for less gas until the transmission leaves "
+                 "first gear, and ease off if the shift is overdue. This keeps the engine from revving high in first "
+                 "gear. Launches from a stop stay as they are. Off: only the Upshift RPM limit works."),
+      initial_state=bool(mav.get("MavFirstGearRules")),
+      callback=lambda state: _put_bool("MavFirstGearRules", state),
+      enabled=launch_on,
+    )
 
     self.resume_toggle = toggle_item(
       lambda: tr("Auto-Resume From Stop"),
@@ -215,7 +224,7 @@ class MaverickTuneSection:
     )
 
   def items(self) -> list:
-    return [self.launch_toggle, self.launch_strength, self.launch_ramp, self.rpm_limit,
+    return [self.launch_toggle, self.launch_strength, self.launch_ramp, self.rpm_limit, self.first_gear_toggle,
             self.resume_toggle, self.resume_speed, self.resume_gap,
             self.curve_accel, self.vision_curve_toggle, self.map_curve_toggle, self.map_needs_camera_toggle,
             self.curve_lead, self.curve_brake,
@@ -224,6 +233,7 @@ class MaverickTuneSection:
 
   def refresh(self) -> None:
     self.launch_toggle.action_item.set_state(bool(mav.get("MavLaunchGovernor")))
+    self.first_gear_toggle.action_item.set_state(bool(mav.get("MavFirstGearRules")))
     self.resume_toggle.action_item.set_state(bool(mav.get("MavAutoResume")))
     self.vision_curve_toggle.action_item.set_state(bool(mav.get("MavVisionCurve")))
     self.map_curve_toggle.action_item.set_state(bool(mav.get("MavMapCurve")))

@@ -21,7 +21,8 @@ SETTINGS: dict[str, tuple] = {
   "MavLaunchGovernor": (True, None, None),
   "MavLaunchAccelMax": (1.6, 0.6, 2.0),  # m/s^2: strongest launch at 0-10 mph (stock 2.0)
   "MavLaunchJerk": (1.8, 0.4, 2.0),  # m/s^3: how fast the gas may build
-  "MavRpmLimit": (3000.0, 2500.0, 4500.0),  # rpm: ease off the gas above this so it upshifts
+  "MavRpmLimit": (3000.0, 2500.0, 4500.0),  # rpm: no more gas above this; 400 rpm higher the gas is lifted
+  "MavFirstGearRules": (True, None, None),  # gentler launch from a slow roll until the upshift is commanded; lift if it is overdue
   # standstill auto-resume
   "MavAutoResume": (True, None, None),
   "MavResumeLeadSpeed": (0.3, 0.1, 1.5),  # m/s: how fast the lead must be pulling away

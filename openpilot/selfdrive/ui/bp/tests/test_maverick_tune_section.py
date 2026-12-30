@@ -84,7 +84,8 @@ class TestMaverickTuneSection(unittest.TestCase):
 
   def test_rows_in_order(self):
     titles = self._titles()
-    self.assertEqual(len(titles), 22)
+    self.assertEqual(len(titles), 23)
+    self.assertEqual(titles[titles.index("Upshift RPM") + 1], "Gentler launch from a slow roll")
     self.assertEqual(titles[-6:], ["Left Lane: Make Room For Motorcycles", "Left Lane: Shift Left By", "Left Lane: Also In Slow Traffic",
                                    "Stop sign and light indicators", "Curve too tight warning", "Reset Maverick Tune"])
     self.assertEqual(titles[titles.index("Calibration: Re-learn Quickly After Remount") + 1],
@@ -117,6 +118,16 @@ class TestMaverickTuneSection(unittest.TestCase):
     self.assertIs(mav.get("MavTightCurveWarning"), False)
     self.section.refresh()
     self.assertIs(toggle.state, False)
+
+  def test_first_gear_switch_default_on_and_saves(self):
+    toggle = self.section.first_gear_toggle.action_item
+    self.assertIs(toggle.state, True)
+    toggle.callback(False)
+    self.assertIs(mav.get("MavFirstGearRules"), False)
+    self.section.refresh()
+    self.assertIs(toggle.state, False)
+    self.section.launch_toggle.action_item.callback(False)
+    self.assertFalse(toggle.enabled())  # greyed out with Traffic Launch
 
   def test_left_lane_switch_default_on_and_saves(self):
     toggle = self.section.left_lane_toggle.action_item

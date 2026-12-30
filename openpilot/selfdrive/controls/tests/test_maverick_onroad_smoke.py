@@ -30,7 +30,7 @@ import unittest
 MARKERS = ("Maverick camera-curve approach failed", "Maverick left-lane shift failed",
            "Maverick low-speed left-lane correction failed", "Maverick in-curve hold failed",
            "Maverick map curve ramp failed", "Maverick map curve agreement gate failed",
-           "Maverick tight-curve warning failed")
+           "Maverick tight-curve warning failed", "Maverick first-gear rules failed")
 
 
 def _rlogs() -> list[str]:

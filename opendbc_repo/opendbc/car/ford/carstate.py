@@ -28,6 +28,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
 
     self.distance_button = 0
     self.engine_rpm = 0.0  # Maverick tune (byu208)
+    self.gear_actual = self.gear_target = 0  # Maverick tune (byu208): 0 = not known
     self.lc_button = 0
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
@@ -92,6 +93,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
         gear = self.bp.canfd_gear(cp)
       else:
         gear = self.shifter_values.get(cp.vl["PowertrainData_10"]["TrnRng_D_Rq"])
+        # Maverick tune (byu208): the gear the transmission is in and the one it is going to, for the rpm governor
+        self.gear_actual = int(cp.vl["PowertrainData_10"]["GearPos_D_Actl"])
+        self.gear_target = int(cp.vl["PowertrainData_10"]["GearPos_D_Trg"])
       ret.gearShifter = self.parse_gear_shifter(gear)
     elif self.CP.transmissionType == TransmissionType.manual:
       if bool(cp.vl["BCM_Lamp_Stat_FD1"]["RvrseLghtOn_B_Stat"]):
